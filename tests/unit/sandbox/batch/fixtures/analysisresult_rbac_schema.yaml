@@ -1,0 +1,133 @@
+# Vendored from openshift/lightspeed-agentic-operator:
+#   config/crd/bases/agentic.openshift.io_analysisresults.yaml
+# at spec.versions[0].schema.openAPIV3Schema.properties.status.properties
+# .options.items.properties.rbac (field descriptions stripped).
+#
+# Keep in sync with the operator CRD. test_rbac_crd_drift.py derives
+# boundary cases from this schema and fails when it disagrees with
+# publish_results/rbac_rules.py or the drop-loop limits in
+# publish_results/status.py.
+rbac:
+  minProperties: 1
+  properties:
+    clusterScoped:
+      items:
+        properties:
+          apiGroups:
+            items:
+              maxLength: 253
+              type: string
+            maxItems: 20
+            minItems: 1
+            type: array
+            x-kubernetes-list-type: atomic
+          justification:
+            maxLength: 1024
+            minLength: 1
+            type: string
+          namespace:
+            maxLength: 63
+            minLength: 1
+            type: string
+            x-kubernetes-validations:
+            - message: 'must be a valid DNS label: lowercase alphanumeric characters
+                and hyphens'
+              rule: self.matches('^[a-z0-9]([-a-z0-9]*[a-z0-9])?$')
+          resourceNames:
+            items:
+              maxLength: 253
+              minLength: 1
+              type: string
+            maxItems: 50
+            minItems: 1
+            type: array
+            x-kubernetes-list-type: atomic
+          resources:
+            items:
+              maxLength: 253
+              minLength: 1
+              type: string
+            maxItems: 20
+            minItems: 1
+            type: array
+            x-kubernetes-list-type: atomic
+          verbs:
+            items:
+              maxLength: 63
+              minLength: 1
+              type: string
+            maxItems: 10
+            minItems: 1
+            type: array
+            x-kubernetes-list-type: atomic
+        required:
+        - apiGroups
+        - justification
+        - resources
+        - verbs
+        type: object
+      maxItems: 50
+      minItems: 1
+      type: array
+      x-kubernetes-list-type: atomic
+    namespaceScoped:
+      items:
+        properties:
+          apiGroups:
+            items:
+              maxLength: 253
+              type: string
+            maxItems: 20
+            minItems: 1
+            type: array
+            x-kubernetes-list-type: atomic
+          justification:
+            maxLength: 1024
+            minLength: 1
+            type: string
+          namespace:
+            maxLength: 63
+            minLength: 1
+            type: string
+            x-kubernetes-validations:
+            - message: 'must be a valid DNS label: lowercase alphanumeric characters
+                and hyphens'
+              rule: self.matches('^[a-z0-9]([-a-z0-9]*[a-z0-9])?$')
+          resourceNames:
+            items:
+              maxLength: 253
+              minLength: 1
+              type: string
+            maxItems: 50
+            minItems: 1
+            type: array
+            x-kubernetes-list-type: atomic
+          resources:
+            items:
+              maxLength: 253
+              minLength: 1
+              type: string
+            maxItems: 20
+            minItems: 1
+            type: array
+            x-kubernetes-list-type: atomic
+          verbs:
+            items:
+              maxLength: 63
+              minLength: 1
+              type: string
+            maxItems: 10
+            minItems: 1
+            type: array
+            x-kubernetes-list-type: atomic
+        required:
+        - apiGroups
+        - justification
+        - resources
+        - verbs
+        type: object
+      maxItems: 50
+      minItems: 1
+      type: array
+      x-kubernetes-list-type: atomic
+  type: object

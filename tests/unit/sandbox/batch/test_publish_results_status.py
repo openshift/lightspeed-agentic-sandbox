@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from typing import Any
 
 import pytest
 
@@ -554,3 +555,502 @@ class TestBuildConditionsTimeout:
             timed_out=False,
         )
         assert conds[1]["reason"] == "Failed"
+
+
+def _option(**overrides: Any) -> dict:
+    """Minimal analysis option with an optional rbac override."""
+    opt = {
+        "title": "Restart deployment",
+        "diagnosis": {"summary": "s", "rootCause": "r"},
+        "remediationPlan": {
+            "description": "plan",
+            "actions": [{"command": "kubectl ...", "type": "mutation", "description": "d"}],
+        },
+    }
+    opt.update(overrides)
+    return opt
+
+
+class TestBuildStatusRbacCrdValidation:
+    """OLS-3465: hedged RBAC entries must not produce CRD-invalid status.
+
+    The analysis agent (observed with OpenAI models) sometimes hedges by
+    emitting speculative RBAC rules with empty ``resources``/``verbs`` or
+    empty ``justification`` instead of omitting them. The published status
+    must still satisfy the AnalysisResult CRD, or the API server rejects the
+    patch and the entire analysis is lost.
+    """
+
+    def test_hedged_rule_with_empty_resources_and_verbs(self) -> None:
+        """Example 1 from OLS-3465: clusterScoped rule with empty arrays."""
+        agent = {
+            "actionRequired": True,
+            "options": [
+                _option(
+                    rbac={
+                        "clusterScoped": [
+                            {
+                                "apiGroups": ["route.openshift.io"],
+                                "resources": [],
+                                "verbs": [],
+                                "justification": (
+                                    "May need to list/get cluster-wide route info "
+                                    "(may be unnecessary)"
+                                ),
+                            }
+                        ]
+                    }
+                )
+            ],
+        }
+        status = build_status(
+            "AnalysisResult",
+            agent,
+            started_at=_dt(),
+            completed_at=_dt(),
+        )
+        # The hedged rule is dropped; empty clusterScoped list and rbac object
+        # cascade away; the option itself survives.
+        assert "rbac" not in status["options"][0]
+        assert status["options"][0]["title"] == "Restart deployment"
+
+    def test_hedged_rule_with_empty_string_justification(self) -> None:
+        """OLS-3465 review: empty justification fails CRD minLength after
+        _strip_empty_values deletes the key, producing a Required-value
+        rejection. The whole rule must be dropped instead."""
+        agent = {
+            "actionRequired": True,
+            "options": [
+                _option(
+                    rbac={
+                        "namespaceScoped": [
+                            {
+                                "namespace": "prod",
+                                "apiGroups": ["apps"],
+                                "resources": ["deployments"],
+                                "verbs": ["patch"],
+                                "justification": "",
+                            }
+                        ]
+                    }
+                )
+            ],
+        }
+        status = build_status(
+            "AnalysisResult",
+            agent,
+            started_at=_dt(),
+            completed_at=_dt(),
+        )
+        assert "rbac" not in status["options"][0]
+
+    def test_hedged_rule_with_empty_string_list_items(self) -> None:
+        """OLS-3465 review: empty strings inside resources/verbs pass a
+        truthiness check but fail the CRD's item minLength; _strip_empty_values
+        does not inspect list items. The whole rule must be dropped."""
+        agent = {
+            "actionRequired": True,
+            "options": [
+                _option(
+                    rbac={
+                        "clusterScoped": [
+                            {
+                                "apiGroups": [""],  # valid core group
+                                "resources": [""],
+                                "verbs": ["get", ""],
+                                "justification": "maybe list nodes",
+                            }
+                        ]
+                    }
+                )
+            ],
+        }
+        status = build_status(
+            "AnalysisResult",
+            agent,
+            started_at=_dt(),
+            completed_at=_dt(),
+        )
+        assert "rbac" not in status["options"][0]
+
+    def test_hedged_rule_dropped_but_valid_rules_and_options_survive(self) -> None:
+        """Ticket case: a hedged rule must not lose valid rules in the same
+        scope or valid RBAC in other options — only the hedged rule goes."""
+        valid_ns = {
+            "namespace": "prod",
+            "apiGroups": ["apps"],
+            "resources": ["deployments"],
+            "verbs": ["patch"],
+            "justification": "kubectl patch deployment/foo -n prod",
+        }
+        valid_cluster = {
+            "apiGroups": [""],
+            "resources": ["nodes"],
+            "verbs": ["get"],
+            "justification": "oc get nodes for diagnosis",
+        }
+        hedged = {
+            "apiGroups": ["route.openshift.io"],
+            "resources": [],
+            "verbs": [],
+            "justification": "may be unnecessary",
+        }
+        agent = {
+            "actionRequired": True,
+            "options": [
+                _option(
+                    rbac={
+                        "namespaceScoped": [dict(valid_ns)],
+                        "clusterScoped": [hedged, dict(valid_cluster)],
+                    }
+                ),
+                _option(
+                    title="Second option",
+                    rbac={"namespaceScoped": [dict(valid_ns)]},
+                ),
+            ],
+        }
+        status = build_status(
+            "AnalysisResult",
+            agent,
+            started_at=_dt(),
+            completed_at=_dt(),
+        )
+        # Only the hedged rule is dropped; everything else is unchanged.
+        assert status["options"][0]["rbac"]["namespaceScoped"] == [valid_ns]
+        assert status["options"][0]["rbac"]["clusterScoped"] == [valid_cluster]
+        assert status["options"][1]["rbac"]["namespaceScoped"] == [valid_ns]
+
+    def test_non_string_api_groups_entry_drops_only_malformed_rule(self) -> None:
+        """OLS-3465 follow-up: ``apiGroups: [123]`` passes a truthiness check
+        but fails the CRD's item ``type: string``, which would make the API
+        server reject the entire AnalysisResult status patch. Only the
+        malformed rule is dropped; valid rules and the rest of the
+        recommendation survive."""
+        valid_ns = {
+            "namespace": "prod",
+            "apiGroups": ["apps"],
+            "resources": ["deployments"],
+            "verbs": ["patch"],
+            "justification": "kubectl patch deployment/foo -n prod",
+        }
+        valid_core = {
+            "apiGroups": [""],
+            "resources": ["nodes"],
+            "verbs": ["get"],
+            "justification": "oc get nodes for diagnosis",
+        }
+        malformed = {
+            "apiGroups": [123],
+            "resources": ["routes"],
+            "verbs": ["get"],
+            "justification": "oc get routes",
+        }
+        agent = {
+            "actionRequired": True,
+            "options": [
+                _option(
+                    rbac={
+                        "namespaceScoped": [malformed, dict(valid_ns)],
+                        "clusterScoped": [dict(valid_core)],
+                    }
+                ),
+            ],
+        }
+        status = build_status(
+            "AnalysisResult",
+            agent,
+            started_at=_dt(),
+            completed_at=_dt(),
+        )
+        assert status["options"][0]["rbac"]["namespaceScoped"] == [valid_ns]
+        assert status["options"][0]["rbac"]["clusterScoped"] == [valid_core]
+        assert status["options"][0]["title"] == "Restart deployment"
+
+    def test_invalid_namespace_drops_only_malformed_rule(self) -> None:
+        """OLS-3465 follow-up: a namespace that fails the CRD's DNS-label
+        validation (CEL rule runs on both scopes) would make the API server
+        reject the entire patch. Only the malformed rule is dropped — the
+        sandbox must not instead delete the namespace key, which would
+        silently change what a namespaceScoped rule targets."""
+        valid_ns = {
+            "namespace": "prod",
+            "apiGroups": ["apps"],
+            "resources": ["deployments"],
+            "verbs": ["patch"],
+            "justification": "kubectl patch deployment/foo -n prod",
+        }
+        valid_cluster = {
+            "apiGroups": [""],
+            "resources": ["nodes"],
+            "verbs": ["get"],
+            "justification": "oc get nodes for diagnosis",
+        }
+        bad_ns = {
+            "namespace": "Prod",  # uppercase fails the DNS-label CEL rule
+            "apiGroups": ["apps"],
+            "resources": ["deployments"],
+            "verbs": ["patch"],
+            "justification": "kubectl patch deployment/foo",
+        }
+        agent = {
+            "actionRequired": True,
+            "options": [
+                _option(
+                    rbac={
+                        "namespaceScoped": [bad_ns, dict(valid_ns)],
+                        "clusterScoped": [dict(valid_cluster)],
+                    }
+                ),
+            ],
+        }
+        status = build_status(
+            "AnalysisResult",
+            agent,
+            started_at=_dt(),
+            completed_at=_dt(),
+        )
+        assert status["options"][0]["rbac"]["namespaceScoped"] == [valid_ns]
+        assert status["options"][0]["rbac"]["clusterScoped"] == [valid_cluster]
+        assert status["options"][0]["title"] == "Restart deployment"
+
+    def test_invalid_resource_names_drops_only_malformed_rule(self) -> None:
+        """OLS-3465 follow-up: `resourceNames: [""]` passes truthiness and
+        survives _strip_empty_values (which never inspects list items) but
+        fails the CRD's item MinLength. Dropping only the resourceNames key
+        would widen the rule from named resources to all of the type, so the
+        whole rule must go."""
+        valid_named = {
+            "namespace": "prod",
+            "apiGroups": ["route.openshift.io"],
+            "resources": ["routes"],
+            "resourceNames": ["router-a"],
+            "verbs": ["get"],
+            "justification": "oc get route/router-a -n prod",
+        }
+        malformed = {
+            "namespace": "prod",
+            "apiGroups": ["route.openshift.io"],
+            "resources": ["routes"],
+            "resourceNames": [""],
+            "verbs": ["get"],
+            "justification": "oc get routes -n prod",
+        }
+        agent = {
+            "actionRequired": True,
+            "options": [
+                _option(
+                    rbac={"namespaceScoped": [malformed, dict(valid_named)]},
+                ),
+            ],
+        }
+        status = build_status(
+            "AnalysisResult",
+            agent,
+            started_at=_dt(),
+            completed_at=_dt(),
+        )
+        assert status["options"][0]["rbac"]["namespaceScoped"] == [valid_named]
+
+    def test_over_length_items_drop_only_malformed_rule(self) -> None:
+        """OLS-3465 follow-up: a 64-char verb fails the CRD item MaxLength
+        and rejects the whole patch. Nothing truncates list items (truncating
+        a permission name changes what the rule grants), so the rule is
+        dropped; valid rules survive untouched."""
+        valid_ns = {
+            "namespace": "prod",
+            "apiGroups": ["apps"],
+            "resources": ["deployments"],
+            "verbs": ["patch"],
+            "justification": "kubectl patch deployment/foo -n prod",
+        }
+        over_length = {
+            "apiGroups": ["apps"],
+            "resources": ["deployments"],
+            "verbs": ["x" * 64],
+            "justification": "hallucinated garbage verb",
+        }
+        agent = {
+            "actionRequired": True,
+            "options": [
+                _option(
+                    rbac={
+                        "namespaceScoped": [over_length, dict(valid_ns)],
+                    }
+                ),
+            ],
+        }
+        status = build_status(
+            "AnalysisResult",
+            agent,
+            started_at=_dt(),
+            completed_at=_dt(),
+        )
+        assert status["options"][0]["rbac"]["namespaceScoped"] == [valid_ns]
+
+    def test_oversized_rule_dropped_valid_sibling_survives(self) -> None:
+        """Review follow-up: a rule with 21 valid resources passes every
+        item check but violates the CRD's MaxItems=20, which rejects the
+        whole patch. The oversized rule is dropped, never shortened —
+        shortening a permission list changes what the rule describes.
+        A valid sibling in the same scope survives."""
+        valid_ns = {
+            "namespace": "prod",
+            "apiGroups": ["apps"],
+            "resources": ["deployments"],
+            "verbs": ["patch"],
+            "justification": "kubectl patch deployment/foo -n prod",
+        }
+        oversized = {
+            "namespace": "prod",
+            "apiGroups": ["apps"],
+            "resources": [f"resource-{i}" for i in range(21)],
+            "verbs": ["get"],
+            "justification": "list many resources",
+        }
+        agent = {
+            "actionRequired": True,
+            "options": [
+                _option(
+                    rbac={
+                        "namespaceScoped": [oversized, dict(valid_ns)],
+                    }
+                ),
+            ],
+        }
+        status = build_status(
+            "AnalysisResult",
+            agent,
+            started_at=_dt(),
+            completed_at=_dt(),
+        )
+        assert status["options"][0]["rbac"]["namespaceScoped"] == [valid_ns]
+        assert status["options"][0]["title"] == "Restart deployment"
+
+    def test_oversized_scope_list_fails_the_step(self) -> None:
+        """Scope lists have CRD maxItems=50. An over-limit scope is a
+        structural violation: the step fails with a failureReason naming
+        the option, scope, and limit, and the over-limit scope is removed
+        so the failure status patch itself stays CRD-valid. Valid rules
+        are never silently dropped — removing them changes the permission
+        set the analysis describes."""
+        rules = [
+            {
+                "namespace": "prod",
+                "apiGroups": ["apps"],
+                "resources": ["deployments"],
+                "verbs": ["get"],
+                "justification": f"rule {i}",
+            }
+            for i in range(51)
+        ]
+        valid_cluster = {
+            "apiGroups": [""],
+            "resources": ["nodes"],
+            "verbs": ["get"],
+            "justification": "oc get nodes for diagnosis",
+        }
+        agent = {
+            "actionRequired": True,
+            "options": [
+                _option(
+                    rbac={
+                        "namespaceScoped": rules,
+                        "clusterScoped": [valid_cluster],
+                    }
+                ),
+            ],
+        }
+        status = build_status(
+            "AnalysisResult",
+            agent,
+            started_at=_dt(),
+            completed_at=_dt(),
+        )
+        assert status["failureReason"] == (
+            "option 0: namespaceScoped RBAC rules exceed the CRD maxItems limit of 50 (got 51)"
+        )
+        assert "namespaceScoped" not in status["options"][0]["rbac"]
+        assert status["options"][0]["rbac"]["clusterScoped"] == [valid_cluster]
+        completed = next(c for c in status["conditions"] if c["type"] == "Completed")
+        assert completed["reason"] == "Failed"
+
+    def test_malformed_rbac_value_dropped_option_survives(self) -> None:
+        """Full CRD audit: rbac is type: object; a non-object value is not
+        stripped by _strip_empty_values and would reject the whole patch.
+        The malformed rbac key is dropped; the sibling option survives."""
+        valid_ns = {
+            "namespace": "prod",
+            "apiGroups": ["apps"],
+            "resources": ["deployments"],
+            "verbs": ["patch"],
+            "justification": "kubectl patch deployment/foo -n prod",
+        }
+        agent = {
+            "actionRequired": True,
+            "options": [
+                _option(rbac=123),
+                _option(title="Second option", rbac={"namespaceScoped": [dict(valid_ns)]}),
+            ],
+        }
+        status = build_status(
+            "AnalysisResult",
+            agent,
+            started_at=_dt(),
+            completed_at=_dt(),
+        )
+        assert "rbac" not in status["options"][0]
+        assert status["options"][0]["title"] == "Restart deployment"
+        assert status["options"][1]["rbac"]["namespaceScoped"] == [valid_ns]
+
+    def test_malformed_scope_value_dropped_sibling_scope_survives(self) -> None:
+        """Full CRD audit: scope lists are type: array; a null scope is not
+        stripped by _strip_empty_values and would reject the whole patch.
+        The malformed scope key is dropped; the sibling scope survives."""
+        valid_cluster = {
+            "apiGroups": [""],
+            "resources": ["nodes"],
+            "verbs": ["get"],
+            "justification": "oc get nodes for diagnosis",
+        }
+        agent = {
+            "actionRequired": True,
+            "options": [
+                _option(
+                    rbac={
+                        "namespaceScoped": None,
+                        "clusterScoped": [valid_cluster],
+                    }
+                ),
+            ],
+        }
+        status = build_status(
+            "AnalysisResult",
+            agent,
+            started_at=_dt(),
+            completed_at=_dt(),
+        )
+        assert "namespaceScoped" not in status["options"][0]["rbac"]
+        assert status["options"][0]["rbac"]["clusterScoped"] == [valid_cluster]
+
+    def test_valid_rbac_rules_survive_untouched(self) -> None:
+        """Well-formed rules are preserved exactly."""
+        rule = {
+            "apiGroups": ["apps"],
+            "resources": ["deployments"],
+            "verbs": ["patch"],
+            "justification": "kubectl patch deployment/foo",
+        }
+        agent = {
+            "actionRequired": True,
+            "options": [
+                _option(rbac={"namespaceScoped": [dict(rule, namespace="prod")]}),
+            ],
+        }
+        status = build_status(
+            "AnalysisResult",
+            agent,
+            started_at=_dt(),
+            completed_at=_dt(),
+        )
+        assert status["options"][0]["rbac"]["namespaceScoped"] == [dict(rule, namespace="prod")]

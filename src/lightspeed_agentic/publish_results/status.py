@@ -6,9 +6,11 @@ lifecycle conditions, and sets failureReason when the agent or sandbox
 reports failure.
 
 For AnalysisResult, ``_sanitize_analysis_options`` truncates string fields
-that exceed CRD maxLength limits and removes per-option diagnosis dicts
-whose required fields are empty, preventing CRD validation failures on
-publish (OLS-3864).
+that exceed CRD maxLength limits, removes per-option diagnosis dicts
+whose required fields are empty, and drops RBAC rules that fail the CRD constraints on a rule
+(non-empty apiGroups/resources/verbs with non-empty string items,
+non-empty justification), preventing CRD
+validation failures on publish (OLS-3864, OLS-3465).
 """
 
 from __future__ import annotations
@@ -16,6 +18,8 @@ from __future__ import annotations
 import logging
 from datetime import datetime
 from typing import Any
+
+from lightspeed_agentic.publish_results.rbac_rules import rbac_rule_violation
 
 logger = logging.getLogger(__name__)
 
@@ -47,6 +51,7 @@ _MAX_LEN_VERIFICATION_STEP_COMMAND = 4096
 _MAX_LEN_VERIFICATION_STEP_EXPECTED = 1024
 _MAX_LEN_VERIFICATION_STEP_TYPE = 256
 _MAX_LEN_RBAC_JUSTIFICATION = 1024
+_MAX_RBAC_SCOPE_RULES = 50  # CRD maxItems on namespaceScoped/clusterScoped
 _MAX_OPTIONS = 10
 
 # Result kind → agent output keys copied into status (schema-owned shapes).
@@ -180,9 +185,9 @@ def _sanitize_analysis_options(
     """Sanitize analysis options so they pass CRD validation.
 
     Returns ``(options, errors)`` where *errors* lists structural problems
-    (pairing violations, incomplete diagnosis) that must cause the step to
-    fail.  Oversized-string truncation is silent salvage; structural
-    incompleteness is not.
+    (pairing violations, incomplete diagnosis, oversized RBAC scope lists)
+    that must cause the step to fail.  Oversized-string truncation is silent
+    salvage; structural incompleteness is not.
     """
     errors: list[str] = []
     options[:] = [o for o in options if isinstance(o, dict)]
@@ -266,15 +271,73 @@ def _sanitize_analysis_options(
                     step["type"] = _truncate(step["type"], _MAX_LEN_VERIFICATION_STEP_TYPE)
 
         # --- rbac ---
+        # OLS-3465: LLMs sometimes hedge by emitting speculative rules with
+        # empty apiGroups/resources/verbs, empty-string items, or empty
+        # justifications instead of omitting them. Such rules violate the
+        # CRD's rule schema (required lists with MinItems=1 and item
+        # MinLength/MaxLength, valid namespace, valid resourceNames; the
+        # full contract lives in rbac_rules.py), and
+        # _strip_empty_values would delete empty keys/strings but keep the
+        # rule, producing a "Required value" rejection that loses the entire
+        # analysis. Drop the whole rule instead (silent salvage per run-api.md
+        # rule 21b); empty scope lists and empty rbac objects are removed
+        # later by _strip_empty_values. A scope list exceeding the CRD
+        # maxItems fails the step instead (structural violation below).
+        if "rbac" in opt and not isinstance(opt["rbac"], dict):
+            rbac_value = opt["rbac"]
+            # Strippable empties (""/[]/{}) are removed by _strip_empty_values
+            # before the patch; anything else that is not a JSON object fails
+            # the CRD's type and would reject the whole patch, so drop it.
+            if rbac_value is None or rbac_value not in ("", [], {}):
+                logger.warning("dropping malformed rbac in option %d: not a JSON object", idx)
+                del opt["rbac"]
         rbac = opt.get("rbac")
         if isinstance(rbac, dict):
             for scope in ("namespaceScoped", "clusterScoped"):
-                for rule in rbac.get(scope) or []:
+                if scope not in rbac:
+                    continue
+                rules = rbac[scope]
+                if not isinstance(rules, list):
+                    # Same salvage as above: strippable empties are fine,
+                    # other non-lists would reject the patch.
+                    if rules is None or rules not in ("", {}):
+                        logger.warning(
+                            "dropping malformed %s RBAC scope in option %d: not a list",
+                            scope,
+                            idx,
+                        )
+                        del rbac[scope]
+                    continue
+                kept: list[dict[str, Any]] = []
+                for rule in rules:
                     if not isinstance(rule, dict):
+                        logger.warning("dropping non-dict RBAC rule in option %d %s", idx, scope)
+                        continue
+                    violation = rbac_rule_violation(rule)
+                    if violation:
+                        logger.warning(
+                            "dropping RBAC rule in option %d %s: %s",
+                            idx,
+                            scope,
+                            violation,
+                        )
                         continue
                     if isinstance(rule.get("justification"), str):
                         max_len = _MAX_LEN_RBAC_JUSTIFICATION
                         rule["justification"] = _truncate(rule["justification"], max_len)
+                    kept.append(rule)
+                if len(kept) > _MAX_RBAC_SCOPE_RULES:
+                    # Structural violation: silently dropping valid rules
+                    # would change the permission set the analysis describes,
+                    # so fail the step instead. Remove the over-limit scope
+                    # so this failure status patch itself stays CRD-valid.
+                    errors.append(
+                        f"option {idx}: {scope} RBAC rules exceed the CRD "
+                        f"maxItems limit of {_MAX_RBAC_SCOPE_RULES} (got {len(kept)})"
+                    )
+                    del rbac[scope]
+                    continue
+                rbac[scope] = kept
 
     return options, errors
 
