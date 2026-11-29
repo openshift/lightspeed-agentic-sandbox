@@ -2,8 +2,9 @@
 # Sync AWS Bedrock credentials into a cluster Secret for sandbox batch e2e Jobs.
 #
 # Konflux workspace secret bedrock-apitoken mounts keys aws_access_key_id and
-# aws_secret_access_key under /var/run/credentials/. Batch Jobs expect
-# AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY via envFrom.
+# aws_secret_access_key under /var/run/credentials/. STS role scenarios can also
+# mount role_arn. Batch Jobs expect AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY
+# via envFrom; role_arn selects AssumeRole mode in the sandbox runtime.
 #
 # Optional env:
 #   E2E_NAMESPACE   default: openshift-lightspeed
@@ -48,17 +49,36 @@ if [ -z "${AWS_ACCESS_KEY_ID}" ] || [ -z "${AWS_SECRET_ACCESS_KEY}" ]; then
     exit 1
 fi
 
+role_arn="$(_read_key "${role_arn:-}" "role_arn" || true)"
+
 tmp_access=$(mktemp)
 tmp_secret=$(mktemp)
+tmp_role=""
 chmod 600 "${tmp_access}" "${tmp_secret}"
-trap 'rm -f "${tmp_access}" "${tmp_secret}"' EXIT
+cleanup() {
+    rm -f "${tmp_access}" "${tmp_secret}"
+    if [ -n "${tmp_role}" ]; then
+        rm -f "${tmp_role}"
+    fi
+}
+trap cleanup EXIT
 printf '%s' "${AWS_ACCESS_KEY_ID}" > "${tmp_access}"
 printf '%s' "${AWS_SECRET_ACCESS_KEY}" > "${tmp_secret}"
 
+from_files=(
+    --from-file=AWS_ACCESS_KEY_ID="${tmp_access}"
+    --from-file=AWS_SECRET_ACCESS_KEY="${tmp_secret}"
+)
+if [ -n "${role_arn}" ]; then
+    tmp_role=$(mktemp)
+    chmod 600 "${tmp_role}"
+    printf '%s' "${role_arn}" > "${tmp_role}"
+    from_files+=(--from-file=role_arn="${tmp_role}")
+fi
+
 oc create secret generic "${SECRET_NAME}" \
     --namespace="${E2E_NAMESPACE}" \
-    --from-file=AWS_ACCESS_KEY_ID="${tmp_access}" \
-    --from-file=AWS_SECRET_ACCESS_KEY="${tmp_secret}" \
+    "${from_files[@]}" \
     --dry-run=client -o yaml | oc apply -f -
 
 echo "Created/updated Secret ${SECRET_NAME} in ${E2E_NAMESPACE}"

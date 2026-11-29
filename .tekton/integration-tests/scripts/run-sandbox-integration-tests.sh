@@ -13,7 +13,8 @@
 #
 # Expects:
 #   - Provider credentials mounted under /var/run/credentials/
-#     (vertex/openai/anthropic-direct: token; bedrock: aws_access_key_id + aws_secret_access_key;
+#     (vertex/openai/anthropic-direct: token; bedrock: aws_access_key_id + aws_secret_access_key
+#      plus optional role_arn;
 #      azure-openai secret: client_id + client_secret + tenant_id + endpoint + model + api_version)
 #   - azure-openai-agents: AZURE_OPENAI_ENDPOINT or secret key 'endpoint' required;
 #     secret keys 'model' and 'api_version' override AZURE_OPENAI_MODEL/LIGHTSPEED_PROVIDER_API_VERSION
@@ -56,6 +57,14 @@ case "${PROVIDER}" in
     AWS_ACCESS_KEY_ID="$(tr -d '[:space:]' < "${CRED_DIR}/aws_access_key_id")"
     export AWS_SECRET_ACCESS_KEY
     AWS_SECRET_ACCESS_KEY="$(tr -d '[:space:]' < "${CRED_DIR}/aws_secret_access_key")"
+    if [ -f "${CRED_DIR}/role_arn" ]; then
+        export role_arn
+        role_arn="$(tr -d '[:space:]' < "${CRED_DIR}/role_arn")"
+    fi
+    if [ "${CREDENTIAL_SECRET:-}" = "bedrock-role-apitoken" ] && [ -z "${role_arn:-}" ]; then
+        echo "error: bedrock-role-apitoken requires role_arn for STS coverage" >&2
+        exit 1
+    fi
     export CLAUDE_CODE_USE_BEDROCK=1
     export AWS_REGION="${AWS_REGION:-us-east-1}"
     ;;
