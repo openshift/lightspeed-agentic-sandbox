@@ -55,6 +55,13 @@ cmd_args=(
     "--from-file=OPENAI_API_KEY=${tmp_key}"
 )
 
+# The LiteLLM fixture uses a per-run HTTPS certificate.
+if [ -n "${E2E_LITELLM_CA_FILE:-}" ]; then
+    test -s "${E2E_LITELLM_CA_FILE}"
+    cmd_args+=("--from-file=litellm-ca.crt=${E2E_LITELLM_CA_FILE}")
+    cmd_args+=("--from-literal=SSL_CERT_FILE=/var/run/secrets/llm-credentials/litellm-ca.crt")
+fi
+
 # Add OPENAI_MODEL if set
 if [ -n "${OPENAI_MODEL:-}" ]; then
     tmp_model=$(mktemp)

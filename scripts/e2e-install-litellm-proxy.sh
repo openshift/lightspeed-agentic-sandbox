@@ -159,14 +159,27 @@ kube rollout restart deployment/litellm-proxy >&2
 kube rollout status deployment/litellm-proxy --timeout=180s >&2
 host=$(kube get route litellm-proxy -o jsonpath='{.spec.host}')
 [[ -n "$host" ]] || { echo 'LiteLLM Route has no host' >&2; exit 1; }
-kube exec -i deployment/litellm-proxy -- python - "$host" > "$tmp/client-key" <<'PY'
-import json, os, sys, urllib.error, urllib.request
+# Use a per-run certificate rather than relying on the cluster ingress CA.
+openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj '/CN=LiteLLM E2E' \
+    -addext "subjectAltName=DNS:${host}" -keyout "$tmp/route.key" -out "$tmp/route.crt" >&2
+python3 - "$tmp" <<'PY' | kube patch route litellm-proxy --type=merge --patch-file=/dev/stdin >&2
+import json, pathlib, sys
+root = pathlib.Path(sys.argv[1])
+print(json.dumps({'spec': {'tls': {
+    'certificate': (root / 'route.crt').read_text(),
+    'key': (root / 'route.key').read_text(),
+}}}))
+PY
+kube exec -i deployment/litellm-proxy -- python - "$host" "$(<"$tmp/route.crt")" > "$tmp/client-key" <<'PY'
+import json, os, ssl, sys, time, urllib.error, urllib.request
+
+context = ssl.create_default_context(cadata=sys.argv[2])
 
 def request(url, key, payload):
     req = urllib.request.Request(url, json.dumps(payload).encode(), {
         'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json',
     })
-    with urllib.request.urlopen(req, timeout=60) as response:
+    with urllib.request.urlopen(req, timeout=60, context=context) as response:
         return json.load(response)
 
 admin_url = 'http://127.0.0.1:4000/key/generate'
@@ -178,13 +191,22 @@ except urllib.error.HTTPError as exc:
         raise
 else:
     raise RuntimeError('LiteLLM client key unexpectedly has key-management access')
-result = request(f'https://{sys.argv[1]}/v1/chat/completions', client_key, {
-    'model': 'ci-openai', 'messages': [{'role': 'user', 'content': 'Reply with OK.'}],
-})
+for attempt in range(15):
+    try:
+        result = request(f'https://{sys.argv[1]}/v1/chat/completions', client_key, {
+            'model': 'ci-openai', 'messages': [{'role': 'user', 'content': 'Reply with OK.'}],
+        })
+        break
+    except urllib.error.URLError as exc:
+        # Allow time for the router to pick up the new certificate.
+        if attempt == 14 or not isinstance(exc.reason, ssl.SSLCertVerificationError):
+            raise
+        time.sleep(2)
 if not result.get('choices'):
     raise RuntimeError('LiteLLM HTTPS probe returned no completion')
 sys.stdout.write(client_key)
 PY
 [[ -s "$tmp/client-key" ]] || exit 1
-apply_secret llm-creds-litellm --from-file=LITELLM_API_KEY="$tmp/client-key"
+apply_secret llm-creds-litellm --from-file=LITELLM_API_KEY="$tmp/client-key" \
+    --from-file=litellm-ca.crt="$tmp/route.crt"
 printf 'LITELLM_BASE_URL=https://%s/v1\nLITELLM_MODEL=ci-openai\n' "$host"

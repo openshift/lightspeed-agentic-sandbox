@@ -465,6 +465,21 @@ class TestBuildJobSpec:
         assert init_mounts["skills-root"].get("readOnly", False) is False
         assert agent_mounts["e2e-output"].get("readOnly", False) is False
 
+    def test_mounts_only_optional_provider_certificate_in_sandbox_tls_directory(self) -> None:
+        config = self._config()
+        job = build_job_spec(config, "job-name", "input-cm", {"app": "test"}, "run-uid", "analysis")
+        pod = job.spec["template"]["spec"]
+        volumes = {volume["name"]: volume for volume in pod["volumes"]}
+        mounts = {mount["name"]: mount for mount in pod["containers"][0]["volumeMounts"]}
+
+        assert volumes["provider-ca"]["secret"] == {
+            "secretName": config.llm_secret,
+            "optional": True,
+            "items": [{"key": "litellm-ca.crt", "path": "litellm-ca.crt"}],
+        }
+        assert mounts["provider-ca"]["mountPath"] == "/var/run/secrets/lightspeed/tls"
+        assert mounts["provider-ca"]["readOnly"] is True
+
     def test_session_job_env_does_not_enable_tool_output_inspection(self) -> None:
         assert "LIGHTSPEED_TOOL_OUTPUT_INSPECTION_ENABLED" not in _session_job_env()
 
