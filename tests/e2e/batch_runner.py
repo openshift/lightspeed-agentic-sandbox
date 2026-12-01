@@ -502,12 +502,25 @@ def build_job_spec(
     volumes: list[dict[str, Any]] = [
         {"name": "input", "configMap": {"name": input_cm_name}},
         {"name": "llm-credentials", "secret": {"secretName": config.llm_secret}},
+        {
+            "name": "provider-ca",
+            "secret": {
+                "secretName": config.llm_secret,
+                "optional": True,
+                "items": [{"key": "litellm-ca.crt", "path": "litellm-ca.crt"}],
+            },
+        },
     ]
     volume_mounts: list[dict[str, Any]] = [
         {"name": "input", "mountPath": "/input", "readOnly": True},
         {
             "name": "llm-credentials",
             "mountPath": "/var/run/secrets/llm-credentials",
+            "readOnly": True,
+        },
+        {
+            "name": "provider-ca",
+            "mountPath": "/var/run/secrets/lightspeed/tls",
             "readOnly": True,
         },
     ]
