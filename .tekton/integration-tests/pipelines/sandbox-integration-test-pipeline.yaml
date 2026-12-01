@@ -27,6 +27,10 @@ spec:
     - name: provider
       description: 'E2E matrix id (anthropic-vertex-deepagents, anthropic-bedrock-deepagents, openai-bedrock-mantle, gemini-vertex-adk, openai-agents, anthropic-deepagents, azure-openai-agents).'
       type: string
+    - name: LITELLM_PROXY_IMAGE
+      description: Optional LiteLLM image override for the proxy scenario.
+      type: string
+      default: ""
     - name: credential-secret
       description: 'Name of the Konflux workspace secret containing provider credentials.'
       type: string
@@ -71,6 +75,8 @@ spec:
           value: $(params.SNAPSHOT)
         - name: provider
           value: $(params.provider)
+        - name: LITELLM_PROXY_IMAGE
+          value: $(params.LITELLM_PROXY_IMAGE)
         - name: credential-secret
           value: $(params.credential-secret)
         - name: namespace
@@ -81,6 +87,8 @@ spec:
         params:
           - name: SNAPSHOT
           - name: provider
+            type: string
+          - name: LITELLM_PROXY_IMAGE
             type: string
           - name: credential-secret
           - name: namespace
@@ -165,6 +173,8 @@ spec:
                 value: $(params.SNAPSHOT)
               - name: PROVIDER
                 value: $(params.provider)
+              - name: LITELLM_PROXY_IMAGE
+                value: $(params.LITELLM_PROXY_IMAGE)
               - name: CREDENTIAL_SECRET
                 value: $(params.credential-secret)
               - name: E2E_NAMESPACE
