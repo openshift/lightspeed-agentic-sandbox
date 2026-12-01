@@ -35,6 +35,8 @@ def cred_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         "GOOGLE_APPLICATION_CREDENTIALS",
         "AWS_REGION",
         "CLOUD_ML_REGION",
+        "ROLE_ARN",
+        "role_arn",
     ):
         monkeypatch.delenv(key, raising=False)
     return tmp_path
@@ -126,6 +128,35 @@ class TestAnthropicBedrockDeepagents:
         assert status.env_vars["CLAUDE_CODE_USE_BEDROCK"] == "1"
         assert status.env_vars["AWS_REGION"] == "us-east-1"
         assert "bedrock-apitoken" in status.reason
+
+    def test_bedrock_role_env_exports_runtime_role_arn(
+        self, cred_dir: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        assert cred_dir.is_dir()
+        monkeypatch.setenv("AWS_ACCESS_KEY_ID", "AKIAENVROLE")
+        monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "role-env-secret")
+        monkeypatch.setenv("ROLE_ARN", "arn:aws:iam::123456789012:role/BedrockAccessRole")
+
+        status = creds.detect_credentials(creds.PROVIDER_ANTHROPIC_BEDROCK_DEEPAGENTS)
+        assert status.available
+        assert status.env_vars["AWS_ACCESS_KEY_ID"] == "AKIAENVROLE"
+        assert status.env_vars["role_arn"] == "arn:aws:iam::123456789012:role/BedrockAccessRole"
+
+    def test_konflux_bedrock_role_mount_exports_role_arn(
+        self, cred_dir: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.delenv("AWS_ACCESS_KEY_ID", raising=False)
+        monkeypatch.delenv("AWS_SECRET_ACCESS_KEY", raising=False)
+        (cred_dir / "aws_access_key_id").write_text("AKIAROLE\n", encoding="utf-8")
+        (cred_dir / "aws_secret_access_key").write_text("role-secret\n", encoding="utf-8")
+        (cred_dir / "role_arn").write_text(
+            "arn:aws:iam::123456789012:role/BedrockAccessRole\n", encoding="utf-8"
+        )
+
+        status = creds.detect_credentials(creds.PROVIDER_ANTHROPIC_BEDROCK_DEEPAGENTS)
+        assert status.available
+        assert status.env_vars["AWS_ACCESS_KEY_ID"] == "AKIAROLE"
+        assert status.env_vars["role_arn"] == "arn:aws:iam::123456789012:role/BedrockAccessRole"
 
     def test_missing_credentials(self, cred_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         assert not list(cred_dir.iterdir())

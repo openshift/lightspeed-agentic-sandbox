@@ -165,6 +165,8 @@ spec:
                 value: $(params.SNAPSHOT)
               - name: PROVIDER
                 value: $(params.provider)
+              - name: CREDENTIAL_SECRET
+                value: $(params.credential-secret)
               - name: E2E_NAMESPACE
                 value: $(params.namespace)
               - name: ARTIFACT_DIR

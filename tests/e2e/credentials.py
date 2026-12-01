@@ -217,7 +217,11 @@ def _read_bedrock_aws_env() -> dict[str, str] | None:
     access = os.environ.get("AWS_ACCESS_KEY_ID", "").strip()
     secret = os.environ.get("AWS_SECRET_ACCESS_KEY", "").strip()
     if access and secret:
-        return {"AWS_ACCESS_KEY_ID": access, "AWS_SECRET_ACCESS_KEY": secret}
+        env = {"AWS_ACCESS_KEY_ID": access, "AWS_SECRET_ACCESS_KEY": secret}
+        role_arn = os.environ.get("ROLE_ARN", "").strip()
+        if role_arn:
+            env["role_arn"] = role_arn
+        return env
 
     access_path = os.path.join(KONFLUX_CREDENTIAL_DIR, "aws_access_key_id")
     secret_path = os.path.join(KONFLUX_CREDENTIAL_DIR, "aws_secret_access_key")
@@ -230,7 +234,14 @@ def _read_bedrock_aws_env() -> dict[str, str] | None:
         except OSError:
             return None
         if access and secret:
-            return {"AWS_ACCESS_KEY_ID": access, "AWS_SECRET_ACCESS_KEY": secret}
+            env = {"AWS_ACCESS_KEY_ID": access, "AWS_SECRET_ACCESS_KEY": secret}
+            role_arn_path = os.path.join(KONFLUX_CREDENTIAL_DIR, "role_arn")
+            if os.path.isfile(role_arn_path):
+                with open(role_arn_path, encoding="utf-8") as handle:
+                    role_arn = handle.read().strip()
+                if role_arn:
+                    env["role_arn"] = role_arn
+            return env
     return None
 
 

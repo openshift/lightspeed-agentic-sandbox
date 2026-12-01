@@ -1294,6 +1294,7 @@ def _run_ci_dispatch(
             "PROVIDER",
             "E2E_NAMESPACE",
             "KUBECONFIG",
+            "CREDENTIAL_SECRET",
         }
     }
     text = (ROOT / "scripts/e2e-containers.sh").read_text()
@@ -1317,7 +1318,8 @@ def _run_ci_dispatch(
         "row = {'phase':phase,'argv':args,\n"
         "       'provider':os.environ.get('PROVIDER'),\n"
         "       'namespace':os.environ.get('E2E_NAMESPACE'),\n"
-        "       'kubeconfig':os.environ.get('KUBECONFIG')}\n"
+        "       'kubeconfig':os.environ.get('KUBECONFIG'),\n"
+        "       'credential_secret':os.environ.get('CREDENTIAL_SECRET')}\n"
         f"with Path({str(ledger)!r}).open('a') as stream: stream.write(json.dumps(row)+'\\n')\n"
         "raise SystemExit(code)\n"
     )
@@ -1356,6 +1358,7 @@ def _run_ci_dispatch(
     [
         ("anthropic-vertex-deepagents", "vertex-apitoken"),
         ("anthropic-bedrock-deepagents", "bedrock-apitoken"),
+        ("anthropic-bedrock-deepagents", "bedrock-role-apitoken"),
         ("gemini-vertex-adk", "vertex-apitoken"),
         ("openai-agents", "openai"),
         ("anthropic-deepagents", "anthropic-apitoken"),
@@ -1374,8 +1377,35 @@ def test_every_configured_ci_provider_runs_only_the_normal_bdd_suite(
     assert [call["provider"] for call in calls] == [provider]
     assert [call["namespace"] for call in calls] == ["ci-safety"]
     assert [call["kubeconfig"] for call in calls] == ["/credentials/kubeconfig"]
+    assert [call["credential_secret"] for call in calls] == [credential]
     assert (artifacts / "junit_e2e.xml").exists()
     assert (artifacts / f"e2e-{provider}-summary.txt").exists()
+
+
+def test_bedrock_role_secret_requires_role_arn_before_ci_e2e_runs(tmp_path: Path) -> None:
+    cred_dir = tmp_path / "credentials"
+    cred_dir.mkdir()
+    (cred_dir / "aws_access_key_id").write_text("AKIATEST", encoding="utf-8")
+    (cred_dir / "aws_secret_access_key").write_text("secret", encoding="utf-8")
+    ci = (ROOT / ".tekton/integration-tests/scripts/run-sandbox-integration-tests.sh").read_text()
+    body = ci[ci.index("set -euo pipefail") : ci.index("\n\n# --- Resolve sandbox image")]
+    body = body.replace('CRED_DIR="/var/run/credentials"', f'CRED_DIR="{cred_dir}"')
+
+    result = subprocess.run(  # noqa: S603 — checked-in CI credential bootstrap snippet
+        ["bash", "-c", body, "run-sandbox-integration-tests.sh", "anthropic-bedrock-deepagents"],  # noqa: S607
+        cwd=tmp_path,
+        env={
+            **os.environ,
+            "CREDENTIAL_SECRET": "bedrock-role-apitoken",
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=15,
+    )
+
+    assert result.returncode == 1
+    assert "bedrock-role-apitoken requires role_arn" in result.stderr
 
 
 @pytest.mark.parametrize(
