@@ -94,7 +94,7 @@ case "${PROVIDER}" in
     export OPENAI_BASE_URL OPENAI_MODEL
     unset OPENAI_API_KEY
     ;;
-  openai-agents)
+  openai-agents|litellm-openai-compatible)
     if [ ! -f "${CRED_PATH}" ]; then
         echo "error: credential file not found at ${CRED_PATH}" >&2
         exit 1
@@ -227,7 +227,31 @@ if [ -n "${OPERATOR_REPO:-}" ]; then
 fi
 echo "runner: credentials configured for ${PROVIDER}, starting batch e2e (namespace=${E2E_NAMESPACE})"
 test_exit=0
-if [[ "${PROVIDER}" == "vllm-openai-compatible" ]]; then
+if [[ "${PROVIDER}" == "litellm-openai-compatible" ]]; then
+    oc create namespace "${E2E_NAMESPACE}" --dry-run=client -o yaml | oc apply -f -
+    # The Konflux test cluster is disposable. Remove the proxy and its secrets
+    # after the suite; the existing harness manages the remaining fixtures.
+    cleanup_litellm() {
+        oc -n "${E2E_NAMESPACE}" delete deployment/litellm-proxy service/litellm-proxy \
+            route/litellm-proxy deployment/litellm-db service/litellm-db secret/litellm-db-credentials \
+            configmap/litellm-proxy secret/litellm-proxy-credentials secret/llm-creds-litellm \
+            secret/llm-creds-openai --ignore-not-found --wait=false >&2 || true
+    }
+    trap cleanup_litellm EXIT
+    bash scripts/e2e-install-litellm-proxy.sh "${E2E_NAMESPACE}" gpt-6-luna "${CRED_PATH}"
+    unset OPENAI_PROVIDER_KEY_PATH LIGHTSPEED_PROVIDER_URL LIGHTSPEED_MODEL
+    if ! OPENAI_API_KEY=$(oc -n "${E2E_NAMESPACE}" get secret llm-creds-litellm \
+        -o jsonpath='{.data.LITELLM_API_KEY}' | base64 -d) || [[ -z "${OPENAI_API_KEY}" ]]; then
+        echo 'error: LiteLLM client key unavailable' >&2
+        exit 1
+    fi
+    export OPENAI_API_KEY
+    proxy_host=$(oc -n "${E2E_NAMESPACE}" get route litellm-proxy -o jsonpath='{.spec.host}')
+    : "${proxy_host:?LiteLLM Route has no host}"
+    export OPENAI_BASE_URL="https://${proxy_host}/v1"
+    export OPENAI_MODEL=ci-openai
+    bash scripts/e2e-containers.sh openai-agents || test_exit=$?
+elif [[ "${PROVIDER}" == "vllm-openai-compatible" ]]; then
     export ARTIFACT_DIR E2E_REQUIRE_VLLM_ROUTE=1
     python3 - <<'PY' > "${ARTIFACT_DIR}/vllm-expected-route.txt"
 import os
