@@ -107,7 +107,14 @@ def _responses_reasoning_kwargs(reasoning_config: dict[str, Any] | None) -> dict
 def _chat_completions_reasoning_kwargs(
     reasoning_config: dict[str, Any] | None,
 ) -> dict[str, Any]:
-    """Map Chat Completions options, preserving other settings for SDK validation."""
+    """Map known Chat Completions parameters; forward the rest verbatim.
+
+    Chat Completions has no top-level ``reasoning`` parameter (that is
+    Responses-only), so unmapped settings travel in the request body via
+    ``extra_body``. The backend stays the authority: it acts on what it
+    knows (e.g. vLLM ``chat_template_kwargs`` for thinking toggles) and
+    rejects what it does not.
+    """
     if not reasoning_config:
         return {}
     reasoning = dict(reasoning_config)
@@ -117,7 +124,7 @@ def _chat_completions_reasoning_kwargs(
     if "effort" in reasoning:
         kwargs["reasoning_effort"] = reasoning.pop("effort")
     if reasoning:
-        kwargs["reasoning"] = reasoning
+        kwargs["extra_body"] = reasoning
     return kwargs
 
 
