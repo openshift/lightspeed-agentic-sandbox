@@ -13,6 +13,7 @@ import hashlib
 import json
 import logging
 import math
+import os
 import time
 import warnings
 from collections.abc import Callable
@@ -303,7 +304,16 @@ async def run_configured(
             raise ValueError("evaluation route not ready")
         model = route.create_model(route.model_parameters, None)
         model.disable_streaming = True
-        client = (route.create_classifier_client or LangChainClassifierClient)(model)
+        if route.create_classifier_client is not None:
+            client = route.create_classifier_client(model)
+        else:
+            proxy_schema = (
+                route.route == "anthropic" and os.getenv("E2E_CORPUS_ANTHROPIC_PROXY_SCHEMA") == "1"
+            )
+            client = LangChainClassifierClient(
+                model,
+                method="json_schema" if proxy_schema else "function_calling",
+            )
         profile = getattr(model, "profile", None) or {}
         context_window = (
             profile.get("max_input_tokens") or profile.get("max_context_size") or 100_000

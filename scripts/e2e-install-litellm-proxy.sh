@@ -28,7 +28,32 @@ password = secrets.token_hex(32)
 (root / 'db-password').write_text(password)
 (root / 'db-url').write_text(f'postgresql://litellm:{password}@litellm-db:5432/litellm')
 PY
-apply_secret litellm-proxy-credentials \
+upstream_files=()
+extra_models=""
+client_models='["ci-openai"]'
+if [[ -n "${LITELLM_ANTHROPIC_TOKEN_FILE:-}${LITELLM_VERTEX_TOKEN_FILE:-}" ]]; then
+    test -s "${LITELLM_ANTHROPIC_TOKEN_FILE:?Anthropic credential required}"
+    test -s "${LITELLM_VERTEX_TOKEN_FILE:?Vertex credential required}"
+    tr -d '[:space:]' < "$LITELLM_ANTHROPIC_TOKEN_FILE" > "$tmp/anthropic-key"
+    test -s "$tmp/anthropic-key"
+    upstream_files+=(--from-file=ANTHROPIC_API_KEY="$tmp/anthropic-key")
+    upstream_files+=(--from-file=VERTEX_CREDENTIALS="$LITELLM_VERTEX_TOKEN_FILE")
+    extra_models=$(cat <<'YAML'
+      - model_name: ci-claude
+        litellm_params:
+          model: anthropic/claude-sonnet-5-5
+          api_key: os.environ/ANTHROPIC_API_KEY
+      - model_name: ci-gemini
+        litellm_params:
+          model: vertex_ai/gemini-3.1-flash-lite
+          vertex_project: openshift-lightspeed-tests
+          vertex_location: global
+          vertex_credentials: os.environ/VERTEX_CREDENTIALS
+YAML
+)
+    client_models='["ci-openai","ci-claude","ci-gemini"]'
+fi
+apply_secret litellm-proxy-credentials "${upstream_files[@]}" \
     --from-file=OPENAI_API_KEY="$tmp/upstream-key" \
     --from-file=LITELLM_MASTER_KEY="$tmp/proxy-key" \
     --from-file=DATABASE_URL="$tmp/db-url"
@@ -46,6 +71,7 @@ data:
         litellm_params:
           model: "openai/${model}"
           api_key: os.environ/OPENAI_API_KEY
+${extra_models}
     general_settings:
       master_key: os.environ/LITELLM_MASTER_KEY
       database_url: os.environ/DATABASE_URL
@@ -170,10 +196,10 @@ print(json.dumps({'spec': {'tls': {
     'key': (root / 'route.key').read_text(),
 }}}))
 PY
-kube exec -i deployment/litellm-proxy -- python - "$host" "$(<"$tmp/route.crt")" > "$tmp/client-key" <<'PY'
+kube exec -i deployment/litellm-proxy -- python - "$host" "$client_models" "$(<"$tmp/route.crt")" > "$tmp/client-key" <<'PY'
 import json, os, ssl, sys, time, urllib.error, urllib.request
 
-context = ssl.create_default_context(cadata=sys.argv[2])
+context = ssl.create_default_context(cadata=sys.argv[3])
 
 def request(url, key, payload):
     req = urllib.request.Request(url, json.dumps(payload).encode(), {
@@ -183,9 +209,9 @@ def request(url, key, payload):
         return json.load(response)
 
 admin_url = 'http://127.0.0.1:4000/key/generate'
-client_key = request(admin_url, os.environ['LITELLM_MASTER_KEY'], {'models': ['ci-openai']})['key']
+client_key = request(admin_url, os.environ['LITELLM_MASTER_KEY'], {'models': json.loads(sys.argv[2])})['key']
 try:
-    request(admin_url, client_key, {'models': ['ci-openai']})
+    request(admin_url, client_key, {'models': json.loads(sys.argv[2])})
 except urllib.error.HTTPError as exc:
     if exc.code not in (401, 403):
         raise

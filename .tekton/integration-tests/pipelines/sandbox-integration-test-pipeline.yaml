@@ -107,6 +107,17 @@ spec:
           - name: credential
             secret:
               secretName: $(params.credential-secret)
+          - name: litellm-upstreams
+            projected:
+              sources:
+                - secret:
+                    name: anthropic-apitoken
+                    optional: true
+                    items: [{key: apitoken, path: anthropic}]
+                - secret:
+                    name: vertex-apitoken
+                    optional: true
+                    items: [{key: token, path: vertex}]
           - name: trusted-ca
             configMap:
               name: trusted-ca
@@ -165,6 +176,9 @@ spec:
                 mountPath: /credentials
               - name: credential
                 mountPath: /var/run/credentials
+              - name: litellm-upstreams
+                mountPath: /var/run/litellm-upstreams
+                readOnly: true
               - name: trusted-ca
                 mountPath: /etc/pki/ca-trust/extracted/pem
                 readOnly: true
