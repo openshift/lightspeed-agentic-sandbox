@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import os
 import re
 import secrets
 import time
@@ -166,6 +167,9 @@ def build_evaluation_job(
         run_uid,
         "analysis",
         job_env_overrides={
+            "E2E_CORPUS_ANTHROPIC_PROXY_SCHEMA": os.getenv(
+                "E2E_CORPUS_ANTHROPIC_PROXY_SCHEMA", "0"
+            ),
             "LIGHTSPEED_TOOL_OUTPUT_INSPECTION_ENABLED": "true",
             "LIGHTSPEED_AUDIT_ENABLED": "false",
             "LIGHTSPEED_CAPTURE_CONTENT": "false",

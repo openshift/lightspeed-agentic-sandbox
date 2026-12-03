@@ -238,9 +238,11 @@ if [[ "${PROVIDER}" == "litellm-openai-compatible" ]]; then
         oc -n "${E2E_NAMESPACE}" delete deployment/litellm-proxy service/litellm-proxy \
             route/litellm-proxy deployment/litellm-db service/litellm-db secret/litellm-db-credentials \
             configmap/litellm-proxy secret/litellm-proxy-credentials secret/llm-creds-litellm \
-            secret/llm-creds-openai --ignore-not-found --wait=false >&2 || true
+            secret/llm-creds-openai secret/llm-creds-claude-proxy secret/llm-creds-gemini-proxy --ignore-not-found --wait=false >&2 || true
     }
     trap cleanup_litellm EXIT
+    export LITELLM_ANTHROPIC_TOKEN_FILE=/var/run/litellm-upstreams/anthropic
+    export LITELLM_VERTEX_TOKEN_FILE=/var/run/litellm-upstreams/vertex
     bash scripts/e2e-install-litellm-proxy.sh "${E2E_NAMESPACE}" gpt-6-luna "${CRED_PATH}"
     unset OPENAI_PROVIDER_KEY_PATH LIGHTSPEED_PROVIDER_URL LIGHTSPEED_MODEL
     if ! OPENAI_API_KEY=$(oc -n "${E2E_NAMESPACE}" get secret llm-creds-litellm \
@@ -256,7 +258,42 @@ if [[ "${PROVIDER}" == "litellm-openai-compatible" ]]; then
     : "${proxy_host:?LiteLLM Route has no host}"
     export OPENAI_BASE_URL="https://${proxy_host}/v1"
     export OPENAI_MODEL=ci-openai
-    bash scripts/e2e-containers.sh openai-agents || test_exit=$?
+    mkdir -p "${ARTIFACT_DIR}"/{openai,claude,gemini}
+    ARTIFACT_DIR="${ARTIFACT_DIR}/openai" bash scripts/e2e-containers.sh openai-agents \
+        "--junitxml=${ARTIFACT_DIR}/openai/junit.xml" || test_exit=$?
+
+    run_proxy_cases() (
+        local alias="$1" provider="$2" first="$3" second="$4"
+        export ARTIFACT_DIR="${ARTIFACT_DIR}/${alias}"
+        export E2E_SKIP_INSTALL=1 E2E_SKIP_FIXTURES=1
+        export SECRET_NAME="llm-creds-${alias}-proxy" LLM_SECRET="llm-creds-${alias}-proxy"
+        if [[ "$alias" == claude ]]; then
+            export ANTHROPIC_API_KEY="$OPENAI_API_KEY" ANTHROPIC_MODEL=ci-claude
+            export LIGHTSPEED_PROVIDER_URL="https://${proxy_host}"
+            export E2E_CORPUS_ANTHROPIC_PROXY_SCHEMA=1
+        else
+            export OPENAI_MODEL=ci-gemini
+        fi
+        PYTEST_ADDOPTS="${PYTEST_ADDOPTS:-} -k '$first or $second'" \
+            bash scripts/e2e-containers.sh "$provider" \
+            "--junitxml=${ARTIFACT_DIR}/junit.xml" --tb=short || exit $?
+        python3 - "${ARTIFACT_DIR}/junit.xml" "$first" "$second" <<'PYTHON'
+import sys
+import xml.etree.ElementTree as ET
+
+cases = list(ET.parse(sys.argv[1]).iter('testcase'))
+if len(cases) != 2 or {case.get('name') for case in cases} != set(sys.argv[2:]) or any(
+    case.find(tag) is not None for case in cases for tag in ('skipped', 'failure', 'error')
+):
+    sys.exit('LiteLLM acceptance requires both selected cases to pass without skips')
+PYTHON
+    )
+    run_proxy_cases claude anthropic-deepagents \
+        test_run_with_flat_schema_and_required_fields \
+        test_evaluate_the_labeled_corpus_using_only_the_production_classifier || test_exit=$?
+    run_proxy_cases gemini openai-agents \
+        test_run_with_flat_schema_and_required_fields \
+        test_mcp_tool_output_is_inspected_before_the_model_uses_it || test_exit=$?
 elif [[ "${PROVIDER}" == "vllm-openai-compatible" ]]; then
     export ARTIFACT_DIR E2E_REQUIRE_VLLM_ROUTE=1
     python3 - <<'PY' > "${ARTIFACT_DIR}/vllm-expected-route.txt"

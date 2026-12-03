@@ -125,7 +125,7 @@ metadata:
 spec:
   application: ols
   contexts:
-    - description: Sandbox integration test — OpenAI Chat Completions via LiteLLM Proxy
+    - description: Sandbox integration test — OpenAI, Claude, and Gemini via LiteLLM Proxy
       name: component_lightspeed-agentic-sandbox
   params:
     - name: provider

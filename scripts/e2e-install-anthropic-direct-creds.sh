@@ -42,9 +42,15 @@ chmod 600 "${tmp_key}"
 trap 'rm -f "${tmp_key}"' EXIT
 printf '%s' "${KEY}" > "${tmp_key}"
 
+ca_args=()
+if [[ -n "${E2E_LITELLM_CA_FILE:-}" ]]; then
+    test -s "$E2E_LITELLM_CA_FILE"
+    ca_args+=(--from-file=litellm-ca.crt="$E2E_LITELLM_CA_FILE")
+fi
+
 oc create secret generic "${SECRET_NAME}" \
     --namespace="${E2E_NAMESPACE}" \
-    --from-file=ANTHROPIC_API_KEY="${tmp_key}" \
+    --from-file=ANTHROPIC_API_KEY="${tmp_key}" ${ca_args[@]+"${ca_args[@]}"} \
     --dry-run=client -o yaml | oc apply -f -
 
 echo "Created/updated Secret ${SECRET_NAME} in ${E2E_NAMESPACE}"
