@@ -70,7 +70,7 @@ belongs in unit tests.
   container has write access. No legacy ``.agents`` workdir is created.
   ``E2E_OUTPUT_DIR`` remains writable for echo-token only.
 - **Provider matrix** — `anthropic-vertex-deepagents`, `anthropic-bedrock-deepagents`,
-  `gemini-vertex-adk`, `openai-agents`, `azure-openai-agents`; `gemini-vertex-adk` is a legacy matrix ID, but its
+  `gemini-vertex-adk`, `openai-agents`, `azure-openai-agents`, and [PLANNED: OLS-3052] `watsonx-deepagents`; `gemini-vertex-adk` is a legacy matrix ID, but its
   Job config selects the `vertex/google` model route, which now runs through DeepAgents.
   It does not invoke the removed ADK provider adapter. `openai-agents` is also a
   retained matrix ID, not a harness selector: native OpenAI uses DeepAgents when
@@ -102,6 +102,16 @@ belongs in unit tests.
 
 Do **not** duplicate behavioral rules here. When adding a scenario, update the
 relevant `what/` spec Verification table first, then the feature file.
+
+## IBM Cloud Watsonx acceptance [PLANNED: OLS-3052]
+
+Run the existing batch E2E feature set against the same release-candidate sandbox image through the native Watsonx route and at least one named, tool-capable IBM Cloud watsonx.ai model. `ibm/granite-4-h-small` is an initial candidate, not an allowlist. The lane uses API-key authentication from `apitoken`, a project ID, and either the configured endpoint or the default `https://us-south.ml.cloud.ibm.com`; it MUST NOT expose the credential in reports or configure a direct-provider fallback.
+
+The Watsonx matrix entry MUST exercise the applicable existing context/OTel, skills, admitted MCP, structured-output, reasoning, and focused tool-result-inspection scenarios without Watsonx-specific feature skips. The structured-output path includes tools in the agent phase and a separate tool-free/reasoning-free raw-JSON-Schema shaping phase. The malicious safety case requires the existing nonzero exit, exact safe termination marker, and API-confirmed absence of a Result CR.
+
+Retained evidence MUST record the candidate image digest/observed image identity, sanitized endpoint origin, exact model ID and provider-reported version when available, API-key authentication mode, project-presence without its value, route identity, tool/skill/MCP execution, structured-output outcome, safety-inspection outcome, reported usage, and evaluation results. It MUST NOT record credentials, project ID, prompts, provider payloads, or tool results. Missing credentials, unavailable endpoint, an unsupported or skipped feature, absent evidence, or a model without required tool/structured-output capability is unverified, not passing. Offline scripted-transport tests do not satisfy this gate.
+
+No model allowlist or startup capability-probe request is permitted. If the selected model lacks a required capability, the normal run fails and CI selects a suitable named model through configuration rather than adding model-specific runtime routing.
 
 ## LiteLLM Proxy compatibility [PLANNED: OLS-3663]
 
@@ -140,7 +150,7 @@ scripts/e2e-install-openai-creds.sh
 ```bash
 make e2e openai-agents
 # or: bash scripts/e2e-containers.sh openai-agents
-# matrix ids: anthropic-vertex-deepagents | anthropic-bedrock-deepagents | gemini-vertex-adk (legacy ID for vertex/google DeepAgents) | openai-agents
+# matrix ids: anthropic-vertex-deepagents | anthropic-bedrock-deepagents | gemini-vertex-adk (legacy ID for vertex/google DeepAgents) | openai-agents | azure-openai-agents | watsonx-deepagents (PLANNED: OLS-3052)
 # pytest filter: bash scripts/e2e-containers.sh openai-agents -- -k reasoning
 ```
 

@@ -17,7 +17,7 @@ The sandbox's DeepAgents harness (decision 0003) and Classic chat's custom loop 
 - The sandbox stays the batch entry point: `/input/` handling, readiness, batch lifecycle and deadlines, MCP tool admission, Result CR publishing, and termination-log handling.
 - The migration is a pure refactor (workspace contract rule 37 step 2). Batch behavior, operator inputs, environment variables, Result CRs, and the existing offline and live suites stay unchanged.
 - Chat-only core capabilities (approval, turn-limit continuation, tool retries, the chat profile) are opt-in. The sandbox MUST NOT enable them.
-- The sandbox consumes the core as a hash-pinned HTTPS direct-URL requirement to a GitHub release sdist, with only the provider extras for its routes.
+- The sandbox consumes the core as a hash-pinned HTTPS direct-URL requirement to a GitHub release sdist, with only the provider extras for its routes. [PLANNED: OLS-3052] Because Watsonx is a supported batch route before this migration, the sandbox MUST include the core's Watsonx provider extra; it is not chat-only.
 
 ## Alternatives Considered
 
@@ -32,3 +32,4 @@ The sandbox's DeepAgents harness (decision 0003) and Classic chat's custom loop 
 - Decision 0003's statement that it includes no Classic OLS migration is superseded by this decision. Its route, tool and safety decisions remain and now apply inside the core.
 - Sandbox image size is expected to stay about the same (workspace contract rule 42 limits growth to 5%).
 - Hermetic builds gain one direct-URL requirement and the core's build backend.
+- [PLANNED: OLS-3052] The Watsonx route moves unchanged into the core: the Agentic CRD, generic `LIGHTSPEED_*` handoff, `apitoken` Secret, readiness, raw-schema shaping, safety behavior, telemetry identity, and live batch contract remain stable.
