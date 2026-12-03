@@ -136,13 +136,37 @@ def captured_openai_requests(
             {
                 "verbosity": "low",
                 "reasoning_effort": "high",
-                "reasoning": {"summary": "auto", "custom": {"mode": "future"}},
+                "extra_body": {"summary": "auto", "custom": {"mode": "future"}},
             },
         ),
         (
             {"effort": None, "verbosity": None, "summary": None},
             {"verbosity": None, "reasoning": {"effort": None, "summary": None}},
-            {"verbosity": None, "reasoning_effort": None, "reasoning": {"summary": None}},
+            {"verbosity": None, "reasoning_effort": None, "extra_body": {"summary": None}},
+        ),
+        # vLLM thinking toggles travel verbatim in the request body.
+        (
+            {"chat_template_kwargs": {"enable_thinking": False}},
+            {"reasoning": {"chat_template_kwargs": {"enable_thinking": False}}},
+            {"extra_body": {"chat_template_kwargs": {"enable_thinking": False}}},
+        ),
+        (
+            {"thinking": True},
+            {"reasoning": {"thinking": True}},
+            {"extra_body": {"thinking": True}},
+        ),
+        (
+            {"effort": "high", "chat_template_kwargs": {"enable_thinking": False}},
+            {
+                "reasoning": {
+                    "effort": "high",
+                    "chat_template_kwargs": {"enable_thinking": False},
+                }
+            },
+            {
+                "reasoning_effort": "high",
+                "extra_body": {"chat_template_kwargs": {"enable_thinking": False}},
+            },
         ),
     ],
 )
@@ -1845,9 +1869,14 @@ async def test_compatible_openai_model_uses_explicit_chat_completions_settings(
 
 
 @pytest.mark.asyncio
-async def test_compatible_openai_model_does_not_silently_drop_unsupported_reasoning(
+async def test_compatible_openai_model_forwards_unsupported_reasoning_in_body(
     captured_openai_requests: tuple[list[httpx.Request], httpx.Client, httpx.AsyncClient],
 ) -> None:
+    """Unmapped reasoning settings reach the backend instead of failing client-side.
+
+    Qwen3 thinking is on by default; disabling it per request is the documented
+    vLLM mechanism (chat_template_kwargs in the request body).
+    """
     from lightspeed_agentic.providers.models.openai import create_openai_compatible_model
 
     model = create_openai_compatible_model(
@@ -1856,14 +1885,14 @@ async def test_compatible_openai_model_does_not_silently_drop_unsupported_reason
             base_url="https://vllm.example.test/v1",
             api_key="resolved-compatible-key",
         ),
-        {"effort": "high", "summary": "auto"},
+        {"chat_template_kwargs": {"enable_thinking": False}},
     )
 
-    assert model.reasoning == {"summary": "auto"}
-    with pytest.raises(TypeError, match="reasoning"):
-        await model.ainvoke("Unsupported settings must fail explicitly.")
+    await model.ainvoke("Unsupported settings reach the backend for validation.")
 
-    assert captured_openai_requests[0] == []
+    body = json.loads(captured_openai_requests[0][0].content)
+    assert body["chat_template_kwargs"] == {"enable_thinking": False}
+    assert "reasoning" not in body
 
 
 @pytest.mark.usefixtures("http_clients")
