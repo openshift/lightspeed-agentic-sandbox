@@ -17,7 +17,9 @@ Cross-references: batch lifecycle → `run-api.md`. Credential env mapping → `
 
 2b. **R1 — Bedrock credential alternatives** [OLS-4092]. For `bedrock`, readiness MUST pass when `aws_access_key_id` and `aws_secret_access_key` are present and non-empty (as environment values or files under `/var/run/secrets/llm-credentials/`); optional `aws_session_token` supplies temporary source credentials, and optional `role_arn` selects STS assume-role. When the required key pair is absent, readiness MUST fail with a descriptive error. Readiness validates **presence** only; STS assume-role and credential refresh are performed by `botocore` at first request (see `provider-contract.md` rule 38), not by a readiness network call.
 
-2c. **R2 — Model route parameters.** When a model route is supplied, readiness MUST validate its required construction parameters before MCP discovery: `vertex/anthropic` and `vertex/google` require a non-empty project and region, `bedrock/anthropic` requires a non-empty region, and `openai-compatible` requires a non-empty resolved base URL. Vertex defaults to `global`; Bedrock resolves region from `LIGHTSPEED_PROVIDER_REGION`, then `AWS_REGION`, then `us-east-1`. This check MUST NOT construct model clients or make network calls.
+2c. **R2 — Model route parameters.** When a model route is supplied, readiness MUST validate its required construction parameters before MCP discovery: `vertex/anthropic` and `vertex/google` require a non-empty project and region, `bedrock/anthropic` requires a non-empty region, `openai-compatible` requires a non-empty resolved base URL, and [PLANNED: OLS-3052] `watsonx` requires a non-empty exact model and project ID plus an effective HTTPS endpoint. Vertex defaults to `global`; Bedrock resolves region from `LIGHTSPEED_PROVIDER_REGION`, then `AWS_REGION`, then `us-east-1`; Watsonx defaults its endpoint to `https://us-south.ml.cloud.ibm.com`. This check MUST NOT construct model clients or make network calls.
+
+2d. [PLANNED: OLS-3052] **R1 — Watsonx IBM Cloud API key.** For a resolved Watsonx family, readiness MUST require the typed IBM Cloud API-key source from the non-empty mounted `apitoken` file or equivalent lowercase `apitoken` `envFrom` value. Missing, empty, or whitespace-only values MUST fail before MCP discovery and provider construction with a descriptive credential error. Readiness MUST NOT exchange the key for a token, authenticate to IBM Cloud, probe model capability, or contact the configured endpoint.
 
 3. **No endpoint network probe.** The sandbox MUST NOT HTTP-probe provider base URLs before the agent run. Endpoint reachability is established when the provider SDK invokes the LLM API. Readiness makes no network call for Azure token acquisition either.
 
@@ -28,6 +30,7 @@ Cross-references: batch lifecycle → `run-api.md`. Credential env mapping → `
 | `openai` / `openai-compatible` | Non-empty resolved `ModelParameters.api_key` (from `OPENAI_API_KEY`) |
 | `azure` | `AZURE_OPENAI_API_KEY`/`apitoken` **or** `client_id`+`tenant_id`+`client_secret` files (rule 2a) |
 | `bedrock` | `aws_access_key_id`+`aws_secret_access_key` (env or files), optional `role_arn` for STS (rule 2b) |
+| [PLANNED: OLS-3052] `watsonx` | Non-empty typed IBM Cloud API key from `apitoken` file or lowercase env value (rule 2d); non-empty model/project and effective HTTPS endpoint (rule 2c) |
 
 4. **MCP reachability.** Not implemented; no Jira story.
 
@@ -37,6 +40,7 @@ Cross-references: batch lifecycle → `run-api.md`. Credential env mapping → `
 |----------|-----------------|
 | [test_ready.py](../../../tests/test_ready.py) | R1, `run_readiness_checks()` |
 | [test_batch.py](../../../tests/test_batch.py) | Rule 1 (fail-fast path) |
+| [PLANNED: OLS-3052] Watsonx configuration/readiness tests | Rules 1, 2c, 2d, and 3: default/custom endpoint, model/project/key presence, whitespace rejection, no network I/O, and failure before MCP/provider construction |
 
 Live batch Jobs run in-process readiness (rule 1) before the LLM is invoked; see
 [e2e-testing.md](e2e-testing.md). HTTP probe BDD scenarios were removed.

@@ -16,7 +16,7 @@ These specs define the behavioral rules and codebase navigation for the lightspe
 |------|-------------|
 | [system-overview.md](what/system-overview.md) | System role, component inventory, lifecycle, integration boundaries |
 | [run-api.md](what/run-api.md) | Batch entrypoint: `/input/` files, agent run, Result CR publishing, context prefix, timeouts |
-| [provider-contract.md](what/provider-contract.md) | AgentProvider ABC, event model, structured output, thin-adapter principle, skills delegation; DeepAgents routes including native/custom OpenAI; Vertex supports only Anthropic and Google |
+| [provider-contract.md](what/provider-contract.md) | AgentProvider ABC, event model, structured output, thin-adapter principle, skills delegation; DeepAgents routes including native/custom OpenAI and [PLANNED: OLS-3052] Watsonx; Vertex supports only Anthropic and Google |
 | [tool-output-redaction.md](what/tool-output-redaction.md) | [PARTIALLY IMPLEMENTED: OLS-3939] DeepAgents tool-result redaction, sanitized native-span boundary and opt-out |
 | [configuration.md](what/configuration.md) | Environment variables, provider selection, model resolution, container layout, build system |
 | [health-probes.md](what/health-probes.md) | Readiness checks at batch startup (R1); HTTP probes superseded |
@@ -55,6 +55,7 @@ AI agents. Content is optimized for precision and machine consumption.
 | Understand the system | `what/system-overview.md` |
 | Understand the batch entrypoint | `what/run-api.md` |
 | Add or modify a provider | `what/provider-contract.md` + `how/provider-architecture.md` |
+| Understand IBM Cloud Watsonx support [PLANNED: OLS-3052] | `what/configuration.md` rule 9e; `what/provider-contract.md` rule 35a; `what/health-probes.md` rules 2c–2d; `what/e2e-testing.md`; parent `ols/.ai/spec/what/agentic-watsonx-provider.md` |
 | Understand the DeepAgents migration and remaining target | `what/provider-contract.md` rules 50–67 + `decisions/0003-single-deepagents-harness.md` |
 | Understand DeepAgents tool-output boundaries | `what/provider-contract.md` (SAFE-02) + `decisions/0001-tool-output-boundary.md` |
 | Understand DeepAgents skill execution | `what/provider-contract.md` (rules 23, 33, 36) + `decisions/0002-sdk-native-skills-route.md` |
@@ -90,6 +91,6 @@ AI agents. Content is optimized for precision and machine consumption.
 
 ## Project Context
 
-This is the agent runtime that runs inside ephemeral sandbox pods. The operator mounts input files at `/input/`, starts the batch container, and reads the Result CR and pod exit status. Anthropic, Vertex Gemini, native/custom OpenAI, and Azure use the shared DeepAgents harness; Vertex supports only Anthropic and Google model families. The legacy OpenAI adapter and factory entry are removed. The local manifest/lock and regenerated Konflux/Tekton inputs no longer contain the retired harness libraries. Azure's routing and SDK workflows are offline-tested, not live-authentication acceptance. The overall migration remains partial; see configuration rule 3a for the native OpenAI endpoint boundary. Result CR publishing uses the Kubernetes Python client, not `oc`.
+This is the agent runtime that runs inside ephemeral sandbox pods. The operator mounts input files at `/input/`, starts the batch container, and reads the Result CR and pod exit status. Anthropic, Vertex Gemini, native/custom OpenAI, Azure, and [PLANNED: OLS-3052] IBM Cloud Watsonx use the shared DeepAgents harness; Vertex supports only Anthropic and Google model families. The legacy OpenAI adapter and factory entry are removed. The local manifest/lock and regenerated Konflux/Tekton inputs no longer contain the retired harness libraries. Azure's routing and SDK workflows are offline-tested, not live-authentication acceptance. The overall migration remains partial; see configuration rule 3a for the native OpenAI endpoint boundary. Result CR publishing uses the Kubernetes Python client, not `oc`.
 
 Jira tracking: Feature OCPSTRAT-3095, Epic OLS-2894.
