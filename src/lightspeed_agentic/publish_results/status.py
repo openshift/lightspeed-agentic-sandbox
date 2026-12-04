@@ -6,9 +6,11 @@ lifecycle conditions, and sets failureReason when the agent or sandbox
 reports failure.
 
 For AnalysisResult, ``_sanitize_analysis_options`` truncates string fields
-that exceed CRD maxLength limits and removes per-option diagnosis dicts
-whose required fields are empty, preventing CRD validation failures on
-publish (OLS-3864).
+that exceed CRD maxLength limits, removes per-option diagnosis dicts
+whose required fields are empty, and drops RBAC rules that fail the CRD constraints on a rule
+(non-empty apiGroups/resources/verbs with non-empty string items,
+non-empty justification), preventing CRD
+validation failures on publish (OLS-3864, OLS-3465).
 """
 
 from __future__ import annotations
@@ -16,6 +18,8 @@ from __future__ import annotations
 import logging
 from datetime import datetime
 from typing import Any
+
+from lightspeed_agent_core.rbac_rules import rbac_rule_complete
 
 logger = logging.getLogger(__name__)
 
@@ -266,15 +270,42 @@ def _sanitize_analysis_options(
                     step["type"] = _truncate(step["type"], _MAX_LEN_VERIFICATION_STEP_TYPE)
 
         # --- rbac ---
+        # OLS-3465: LLMs sometimes hedge by emitting speculative rules with
+        # empty apiGroups/resources/verbs, empty-string items, or empty
+        # justifications instead of omitting them. Such rules violate the
+        # CRD (required, MinItems=1, item/justification MinLength=1), and
+        # _strip_empty_values would delete empty keys/strings but keep the
+        # rule, producing a "Required value" rejection that loses the entire
+        # analysis. Drop the whole rule instead (silent salvage per run-api.md
+        # rule 21b); empty scope lists and empty rbac objects are removed
+        # later by _strip_empty_values. The predicate is shared with
+        # pre-validation normalization in providers/deepagents.py so both
+        # layers agree on what counts as hedged.
         rbac = opt.get("rbac")
         if isinstance(rbac, dict):
             for scope in ("namespaceScoped", "clusterScoped"):
-                for rule in rbac.get(scope) or []:
+                rules = rbac.get(scope)
+                if not isinstance(rules, list):
+                    continue
+                kept: list[dict[str, Any]] = []
+                for rule in rules:
                     if not isinstance(rule, dict):
+                        logger.warning("dropping non-dict RBAC rule in option %d %s", idx, scope)
+                        continue
+                    if not rbac_rule_complete(rule):
+                        logger.warning(
+                            "dropping RBAC rule in option %d %s: missing or empty "
+                            "apiGroups/resources/verbs, empty-string items, or "
+                            "missing/empty justification",
+                            idx,
+                            scope,
+                        )
                         continue
                     if isinstance(rule.get("justification"), str):
                         max_len = _MAX_LEN_RBAC_JUSTIFICATION
                         rule["justification"] = _truncate(rule["justification"], max_len)
+                    kept.append(rule)
+                rbac[scope] = kept
 
     return options, errors
 
