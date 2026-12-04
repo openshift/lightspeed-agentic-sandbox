@@ -1,5 +1,4 @@
-from lightspeed_agentic.logging import EventLogger
-from lightspeed_agentic.types import (
+from lightspeed_agent_core.execution_types import (
     AgentProvider,
     ContentBlockStopEvent,
     ProviderEvent,
@@ -10,6 +9,7 @@ from lightspeed_agentic.types import (
     ToolCallEvent,
     ToolResultEvent,
 )
+from lightspeed_agentic.telemetry.logging import EventLogger
 
 __all__ = [
     "AgentProvider",

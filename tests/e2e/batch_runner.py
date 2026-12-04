@@ -2,7 +2,7 @@
 
 Maps each scenario to a batch Job + Result CR, then builds a response envelope
 for BDD steps. When the Result CR status is generic, enriches from the batch
-pod log line documented in ``batch_log_contract`` (see ``lightspeed_agentic.logging``).
+pod log line documented in ``batch_log_contract`` (see ``lightspeed_agentic.telemetry.logging``).
 """
 
 from __future__ import annotations

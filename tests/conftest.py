@@ -10,7 +10,7 @@ from opentelemetry import trace
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor, SpanExporter, SpanExportResult
 
-from lightspeed_agentic.types import (
+from lightspeed_agent_core.execution_types import (
     AgentProvider,
     ProviderEvent,
     ProviderQueryOptions,

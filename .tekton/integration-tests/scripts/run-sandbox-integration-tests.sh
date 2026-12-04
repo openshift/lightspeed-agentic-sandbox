@@ -209,10 +209,10 @@ native_checks_exit=0
 if [[ "${PROVIDER}" == "openai-agents" ]]; then
     echo "runner: running native OpenAI request-capture and agent integration tests"
     uv run pytest -q \
-        tests/test_openai_models.py::test_openai_model_sends_responses_request_with_configured_settings \
-        tests/test_openai_models.py::test_openai_model_omits_reasoning_from_request_when_unconfigured \
-        tests/test_openai_models.py::test_native_openai_structured_output_sends_strict_schema_in_responses_request \
-        tests/test_openai_models.py::test_native_openai_deepagent_reads_file_and_shapes_structured_result || native_checks_exit=$?
+        tests/unit/core/providers/test_openai_models.py::test_openai_model_sends_responses_request_with_configured_settings \
+        tests/unit/core/providers/test_openai_models.py::test_openai_model_omits_reasoning_from_request_when_unconfigured \
+        tests/unit/core/providers/test_openai_models.py::test_native_openai_structured_output_sends_strict_schema_in_responses_request \
+        tests/unit/core/providers/test_openai_models.py::test_native_openai_deepagent_reads_file_and_shapes_structured_result || native_checks_exit=$?
 fi
 case "${native_checks_exit}" in 130|143) exit "${native_checks_exit}" ;; esac
 export E2E_SKIP_INSTALL=1

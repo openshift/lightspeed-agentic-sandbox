@@ -24,16 +24,16 @@ from urllib.parse import urlsplit
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from lightspeed_agentic.config import resolve_model_family
-from lightspeed_agentic.inspection.chunking import Utf8ByteCodec
-from lightspeed_agentic.inspection.client import LangChainClassifierClient
-from lightspeed_agentic.inspection.errors import InspectionError
-from lightspeed_agentic.inspection.inspector import inspect_tool_result
-from lightspeed_agentic.inspection.models import ClassifierCategory
-from lightspeed_agentic.providers.deepagents import _close_model_clients
-from lightspeed_agentic.providers.model_router import resolve_model_route
-from lightspeed_agentic.readiness import run_readiness_checks
-from lightspeed_agentic.tls import configure_tls
+from lightspeed_agent_core.inspection.chunking import Utf8ByteCodec
+from lightspeed_agent_core.inspection.client import LangChainClassifierClient
+from lightspeed_agent_core.inspection.errors import InspectionError
+from lightspeed_agent_core.inspection.inspector import inspect_tool_result
+from lightspeed_agent_core.inspection.models import ClassifierCategory
+from lightspeed_agent_core.providers.deepagents import _close_model_clients
+from lightspeed_agent_core.providers.model_router import resolve_model_route
+from lightspeed_agentic.startup.config import resolve_model_family
+from lightspeed_agentic.startup.readiness import run_readiness_checks
+from lightspeed_agentic.startup.tls import configure_tls
 
 PREFIX = "INSPECTION_EVAL "
 SafeName = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$")]

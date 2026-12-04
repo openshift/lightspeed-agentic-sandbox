@@ -17,16 +17,14 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from lightspeed_agentic.config import (
-    parse_agent_timeout,
-    parse_max_turns,
-    parse_reasoning_config,
-    parse_tool_output_inspection_enabled,
-    parse_tool_output_redaction_enabled,
-    resolve_model_family,
+from lightspeed_agent_core.execution_types import AgentProvider
+from lightspeed_agent_core.inspection.errors import ToolResultSafetyInspectionFailed
+from lightspeed_agent_core.providers.deepagents import (
+    DeepAgentsFilesystemPolicy,
+    DeepAgentsProvider,
 )
-from lightspeed_agentic.inspection.errors import ToolResultSafetyInspectionFailed
-from lightspeed_agentic.mcp import (
+from lightspeed_agent_core.providers.model_router import resolve_model_route
+from lightspeed_agentic.execution.mcp import (
     MCPConfigError,
     MCPPolicyEntry,
     discover_and_admit_mcp_servers,
@@ -34,19 +32,24 @@ from lightspeed_agentic.mcp import (
     render_mcp_policy_context,
     split_admitted_mcp_servers,
 )
-from lightspeed_agentic.providers.deepagents import DeepAgentsProvider
-from lightspeed_agentic.providers.model_router import resolve_model_route
+from lightspeed_agentic.execution.run_agent import AgentResult, run_agent_query
 from lightspeed_agentic.publish_results.publish import (
     PublishError,
     publish_agent_result,
     step_from_result_template,
     write_termination_log,
 )
-from lightspeed_agentic.readiness import run_readiness_checks
-from lightspeed_agentic.run_agent import AgentResult, run_agent_query
-from lightspeed_agentic.tls import configure_tls  # pyright: ignore[reportMissingImports]
-from lightspeed_agentic.tracing import init_tracer, otel_runtime_enabled, shutdown_tracer
-from lightspeed_agentic.types import AgentProvider
+from lightspeed_agentic.startup.config import (
+    parse_agent_timeout,
+    parse_max_turns,
+    parse_reasoning_config,
+    parse_tool_output_inspection_enabled,
+    parse_tool_output_redaction_enabled,
+    resolve_model_family,
+)
+from lightspeed_agentic.startup.readiness import run_readiness_checks
+from lightspeed_agentic.startup.tls import configure_tls
+from lightspeed_agentic.telemetry.tracing import init_tracer, otel_runtime_enabled, shutdown_tracer
 
 logger = logging.getLogger(__name__)
 
@@ -198,7 +201,13 @@ def main() -> None:
         admitted_mcp_servers = asyncio.run(discover_and_admit_mcp_servers(mcp_servers))
         provider_mcp_servers, mcp_policies = split_admitted_mcp_servers(admitted_mcp_servers)
         provider = DeepAgentsProvider(
-            model_route, tool_output_redaction_enabled=tool_output_redaction_enabled
+            model_route,
+            filesystem=DeepAgentsFilesystemPolicy(
+                startup_input_dir=Path(INPUT_DIR),
+                artifacts_dir=Path(os.environ.get("HOME", "/home/agent")) / ".deepagents",
+                inherit_shell_env=True,
+            ),
+            tool_output_redaction_enabled=tool_output_redaction_enabled,
         )
         model = model_route.model
         audit_enabled = os.environ.get("LIGHTSPEED_AUDIT_ENABLED", "").strip().lower() == "true"

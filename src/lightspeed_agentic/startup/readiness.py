@@ -1,0 +1,150 @@
+"""Readiness checks for provider credentials."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+from typing import TYPE_CHECKING
+from urllib.parse import urlsplit
+
+from lightspeed_agent_core.connectivity.secrets import read_mounted_secret as read_mounted_secret
+from lightspeed_agentic.startup.config import (
+    AnthropicCredentialSource,
+    AzureApiKeyCredentialSource,
+    AzureEntraCredentialSource,
+    AzureProviderParameters,
+    BedrockCredentialSource,
+    BedrockProviderParameters,
+    ResolvedModelFamily,
+    VertexCredentialSource,
+    VertexProviderParameters,
+)
+
+if TYPE_CHECKING:
+    from lightspeed_agent_core.providers.model_router import ResolvedModelRoute
+
+
+def check_provider_env(
+    expected_envs: tuple[str, ...],
+    credential_file_envs: tuple[str, ...] = (),
+) -> str:
+    """R1: required credential env var(s) present; file paths exist and non-empty."""
+    missing = [var for var in expected_envs if not os.environ.get(var, "").strip()]
+    if missing:
+        return f"error: missing {', '.join(missing)}"
+
+    for var in credential_file_envs:
+        path = os.environ.get(var, "").strip()
+        if not path:
+            continue
+        if not os.path.isfile(path):
+            return f"error: {var} file not found: {path}"
+        content = read_mounted_secret(Path(path))
+        if content is None:
+            return f"error: {var} file is empty or unreadable: {path}"
+
+    return "ok"
+
+
+def _check_bedrock_credentials(source: object) -> str:
+    """Require a complete static credential pair for Bedrock, with optional role ARN."""
+    if not isinstance(source, BedrockCredentialSource):
+        return "error: missing Bedrock credential source"
+    missing = []
+    if not source.access_key_id:
+        missing.append("aws_access_key_id")
+    if not source.secret_access_key:
+        missing.append("aws_secret_access_key")
+    if missing:
+        return f"error: missing {', '.join(missing)}"
+    return "ok"
+
+
+def _check_azure_configuration(family: ResolvedModelFamily) -> str:
+    """Validate resolved Azure startup settings without constructing SDK clients."""
+    if not family.base_url or urlsplit(family.base_url).scheme != "https":
+        return "error: Azure OpenAI requires a resolved HTTPS endpoint"
+    if (
+        not isinstance(family.provider, AzureProviderParameters)
+        or not family.provider.api_version.strip()
+    ):
+        return "error: Azure OpenAI requires a resolved API version"
+    if not isinstance(
+        family.credentials, (AzureApiKeyCredentialSource, AzureEntraCredentialSource)
+    ):
+        return "error: Azure OpenAI requires resolved Azure credentials"
+    if (
+        isinstance(family.credentials, AzureApiKeyCredentialSource)
+        and not family.credentials.api_key.strip()
+    ):
+        return "error: Azure OpenAI requires a nonempty resolved API key"
+    return "ok"
+
+
+def _check_model_route(route: ResolvedModelRoute) -> str:
+    """Validate required connection settings for a resolved model route."""
+    parameters = route.model_parameters
+    match route.route:
+        case "openai" | "openai-compatible":
+            if not parameters.api_key or not parameters.api_key.strip():
+                return f"error: missing API key for {route.route}"
+            if route.route == "openai-compatible" and (
+                not parameters.base_url or not parameters.base_url.strip()
+            ):
+                return "error: missing base URL for openai-compatible"
+            return "ok"
+        case "anthropic":
+            if not isinstance(parameters.credentials, AnthropicCredentialSource):
+                return "error: missing credential source for anthropic"
+            if not parameters.credentials.api_key:
+                return "error: missing API key for anthropic"
+            return "ok"
+        case "vertex/anthropic" | "vertex/google":
+            if not isinstance(parameters.provider, VertexProviderParameters):
+                return f"error: missing provider parameters for {route.route}"
+            required = {
+                "project": parameters.provider.project,
+                "region": parameters.provider.region,
+            }
+        case "bedrock/anthropic":
+            if not isinstance(parameters.provider, BedrockProviderParameters):
+                return f"error: missing provider parameters for {route.route}"
+            required = {"region": parameters.provider.region}
+        case _:
+            return "ok"
+
+    missing = [name for name, value in required.items() if not value]
+    if missing:
+        return f"error: missing {', '.join(missing)} for {route.route}"
+    if route.route in {"vertex/anthropic", "vertex/google"} and not isinstance(
+        parameters.credentials, VertexCredentialSource
+    ):
+        return f"error: missing credential source for {route.route}"
+    return "ok"
+
+
+def run_readiness_checks(
+    model_family: ResolvedModelFamily,
+    model_route: ResolvedModelRoute | None = None,
+) -> tuple[bool, dict[str, str]]:
+    """Return overall readiness and per-check status strings."""
+    checks = {
+        "provider_env": check_provider_env(
+            model_family.expected_envs, model_family.credential_file_envs
+        )
+    }
+    if model_family.hosting == "azure":
+        checks["provider_configuration"] = _check_azure_configuration(model_family)
+    elif isinstance(model_family.credentials, VertexCredentialSource):
+        credential_path = model_family.credentials.credentials_file
+        if not credential_path.is_file() or read_mounted_secret(credential_path) is None:
+            checks["provider_credentials"] = (
+                f"error: credential file missing or empty: {credential_path}"
+            )
+        else:
+            checks["provider_credentials"] = "ok"
+    elif model_family.hosting == "bedrock":
+        checks["provider_credentials"] = _check_bedrock_credentials(model_family.credentials)
+    if model_route is not None:
+        checks["model_route"] = _check_model_route(model_route)
+    return all(status == "ok" for status in checks.values()), checks
