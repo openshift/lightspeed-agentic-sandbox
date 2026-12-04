@@ -1275,6 +1275,74 @@ def test_compatible_stream_normalizes_reasoning_aliases_once_without_polluting_t
     assert generation.generation_info["finish_reason"] == "stop"
 
 
+@pytest.mark.usefixtures("http_clients")
+def test_compatible_request_replays_streamed_reasoning_on_assistant_tool_turns() -> None:
+    """Harmony models (gpt-oss) break their tool-call headers without prior reasoning."""
+    from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage, ToolMessage
+
+    from lightspeed_agent_core.providers.models.openai import create_openai_compatible_model
+
+    model = create_openai_compatible_model(
+        ModelParameters(
+            model="gpt-oss-20b",
+            base_url="http://llama.example.test/v1",
+            api_key="EMPTY",
+        )
+    )
+
+    def chunk(delta: dict[str, Any]) -> AIMessageChunk:
+        generation = model._convert_chunk_to_generation_chunk(
+            {
+                "id": "chatcmpl_gpt_oss",
+                "object": "chat.completion.chunk",
+                "created": 1_700_000_000,
+                "model": "gpt-oss-20b",
+                "choices": [{"index": 0, "delta": delta, "finish_reason": None}],
+            },
+            AIMessageChunk,
+            None,
+        )
+        assert generation is not None
+        return generation.message
+
+    streamed = (
+        chunk({"role": "assistant", "reasoning_content": "Read the first "})
+        + chunk({"reasoning_content": "file next."})
+        + chunk(
+            {
+                "tool_calls": [
+                    {
+                        "index": 0,
+                        "id": "call_1",
+                        "type": "function",
+                        "function": {"name": "read_file", "arguments": '{"path": "/a.java"}'},
+                    }
+                ]
+            }
+        )
+    )
+    no_reasoning = AIMessage(
+        content="",
+        tool_calls=[{"name": "ls", "args": {}, "id": "call_0", "type": "tool_call"}],
+    )
+
+    payload = model._get_request_payload(
+        [
+            HumanMessage("List and read the files."),
+            no_reasoning,
+            ToolMessage("['/a.java']", tool_call_id="call_0"),
+            streamed,
+            ToolMessage("class A {}", tool_call_id="call_1"),
+        ]
+    )
+
+    assistant = [m for m in payload["messages"] if m["role"] == "assistant"]
+    assert "reasoning_content" not in assistant[0]
+    assert assistant[1]["reasoning_content"] == "Read the first file next."
+    assert assistant[1]["tool_calls"][0]["function"]["name"] == "read_file"
+    assert "Read the first" not in json.dumps(assistant[1].get("content"))
+
+
 @pytest.mark.parametrize("base_url", [None, "", "   "])
 def test_compatible_openai_model_requires_resolved_base_url(
     monkeypatch: pytest.MonkeyPatch,

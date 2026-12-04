@@ -234,6 +234,7 @@ def create_openai_compatible_model(
 
 def _chat_model_with_observed_metadata(model_class: Any) -> type[BaseChatModel]:
     """Preserve observed Chat response evidence across compatible and Azure models."""
+    from langchain_core.messages import AIMessage
     from langchain_core.outputs import ChatGenerationChunk, ChatResult
 
     class CompatibleChatOpenAI(model_class):  # type: ignore[misc]
@@ -251,6 +252,37 @@ def _chat_model_with_observed_metadata(model_class: Any) -> type[BaseChatModel]:
                     # Preserve original JSON for shared classifier validation.
                     generation.message.additional_kwargs["tool_calls"] = calls
             return result
+
+        def _get_request_payload(
+            self,
+            input_: Any,
+            *,
+            stop: list[str] | None = None,
+            **kwargs: Any,
+        ) -> dict[str, Any]:
+            # Chat Completions conversion drops the reasoning blocks retained below.
+            # Harmony models (gpt-oss) need their earlier reasoning replayed across
+            # tool calls, so return it in the field the server emitted it from.
+            payload: dict[str, Any] = super()._get_request_payload(input_, stop=stop, **kwargs)
+            entries = payload.get("messages")
+            if not isinstance(entries, list):
+                return payload
+            messages = self._convert_input(input_).to_messages()
+            if len(messages) != len(entries):
+                return payload
+            for message, entry in zip(messages, entries, strict=True):
+                if not isinstance(message, AIMessage) or not isinstance(message.content, list):
+                    continue
+                reasoning = "".join(
+                    block["reasoning"]
+                    for block in message.content
+                    if isinstance(block, dict)
+                    and block.get("type") == "reasoning"
+                    and isinstance(block.get("reasoning"), str)
+                )
+                if reasoning and isinstance(entry, dict):
+                    entry["reasoning_content"] = reasoning
+            return payload
 
         def _convert_chunk_to_generation_chunk(
             self,
