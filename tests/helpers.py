@@ -20,8 +20,8 @@ from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
     ExportTraceServiceResponse,
 )
 
-from lightspeed_agentic import tracing
-from lightspeed_agentic.providers.model_router import (
+from lightspeed_agent_core.providers.deepagents import DeepAgentsFilesystemPolicy
+from lightspeed_agent_core.providers.model_router import (
     ModelCreator,
     ModelParameters,
     ResolvedModelRoute,
@@ -29,6 +29,13 @@ from lightspeed_agentic.providers.model_router import (
 
 # Workflow budgets include SDK middleware graph steps, not just model calls.
 TEST_WORKFLOW_MAX_TURNS = 20
+
+
+TEST_FILESYSTEM = DeepAgentsFilesystemPolicy(
+    startup_input_dir=Path("/test-startup-input"),
+    artifacts_dir=Path.home() / ".deepagents",
+    inherit_shell_env=True,
+)
 
 
 def make_model_route(
@@ -48,6 +55,8 @@ def make_model_route(
 @pytest.fixture
 def otlp_requests(monkeypatch: pytest.MonkeyPatch) -> Iterator[Queue[bytes]]:
     """Receive actual gRPC wire payloads; keep exporter and encoding code real."""
+    from lightspeed_agentic.telemetry import tracing
+
     assert tracing._state.tracer_provider is None
     assert tracing._state.logger_provider is None
     requests: Queue[bytes] = Queue()
@@ -87,7 +96,10 @@ def otlp_requests(monkeypatch: pytest.MonkeyPatch) -> Iterator[Queue[bytes]]:
         monkeypatch.setattr(log_globals._LOGGER_PROVIDER_SET_ONCE, "_done", False)
         logging_levels = [
             (logger, logger.level)
-            for logger in (logging.getLogger(), logging.getLogger("lightspeed_agentic.audit"))
+            for logger in (
+                logging.getLogger(),
+                logging.getLogger("lightspeed_agent_core.telemetry.audit"),
+            )
         ]
         for signal in ("", "_TRACES", "_LOGS"):
             prefix = f"OTEL_EXPORTER_OTLP{signal}"
@@ -140,6 +152,8 @@ def wire_trace(
     otlp_requests: Queue[bytes], monkeypatch: pytest.MonkeyPatch
 ) -> Callable[[], list[Any]]:
     """Start the production trace runtime and expose flushed, decoded OTLP spans."""
+    from lightspeed_agentic.telemetry import tracing
+
     monkeypatch.setenv("LIGHTSPEED_AUDIT_ENABLED", "false")
     monkeypatch.setenv("LIGHTSPEED_CAPTURE_CONTENT", "false")
     tracing.init_tracer(agenticrun_uid="wire-run", agenticrun_phase="analysis")
@@ -181,7 +195,7 @@ async def run_traced_query(
     schema: dict[str, Any] | None = None,
     model: str = "requested-model",
 ) -> Any:
-    from lightspeed_agentic.run_agent import run_agent_query
+    from lightspeed_agentic.execution.run_agent import run_agent_query
 
     return await run_agent_query(
         provider,

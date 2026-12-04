@@ -87,7 +87,7 @@ constraint-dependencies = [
 ]
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/lightspeed_agentic"]
+packages = ["src/lightspeed_agentic", "src/lightspeed_agent_core"]
 
 [tool.ruff]
 line-length = 100

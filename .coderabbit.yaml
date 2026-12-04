@@ -12,6 +12,53 @@ reviews:
   pre_merge_checks:
     override_requested_reviewers_only: true
 
+    # Prodsec recommended review instructions
+    # https://github.com/RedHatProductSecurity/prodsec-skills/blob/main/.coderabbit.yaml
+    custom_checks:
+      - name: "no-hardcoded-secrets"
+        instructions: |
+          Flag hardcoded secrets: API keys, tokens, passwords, private
+          keys, credentials. Also flag base64 strings >32 chars in config,
+          URLs with embedded credentials, variables named api_key/secret/
+          token/password assigned string literals.
+        mode: "error"
+
+      - name: "no-weak-crypto"
+        instructions: |
+          Flag MD5, SHA1, DES, RC4, 3DES, Blowfish, ECB mode usage.
+          Flag custom crypto implementations. Flag non-constant-time
+          comparison of secrets or tokens.
+        mode: "error"
+
+      - name: "no-injection-vectors"
+        instructions: |
+          Flag SQL string concatenation, shell=True with user input,
+          eval/exec on untrusted data, pickle.loads on untrusted input,
+          yaml.load without SafeLoader, os.system with variables,
+          dangerouslySetInnerHTML with user data.
+        mode: "error"
+
+      - name: "container-privileges"
+        instructions: |
+          Flag privileged: true, hostPID, hostNetwork, hostIPC,
+          SYS_ADMIN capability, running as root without justification,
+          allowPrivilegeEscalation: true in container/K8s manifests.
+        mode: "error"
+
+      - name: "no-sensitive-data-in-logs"
+        instructions: |
+          Flag logging that may expose passwords, tokens, API keys,
+          PII (email, SSN, credit card), session IDs, internal
+          hostnames, or customer data.
+        mode: "error"
+
+      - name: "ai-attribution"
+        instructions: |
+          If AI tools were used (mentioned in PR or commits), verify
+          Red Hat attribution: Assisted-by or Generated-by trailers.
+          Flag use of Co-Authored-By for AI tools.
+        mode: "warning"
+
   auto_review:
     enabled: true
     base_branches:
@@ -56,53 +103,6 @@ reviews:
       enabled: false
     unit_tests:
       enabled: false
-
-  # Prodsec recommended review instructions
-  # https://github.com/RedHatProductSecurity/prodsec-skills/blob/main/.coderabbit.yaml
-  instructions:
-    - name: "no-hardcoded-secrets"
-      instructions: |
-        Flag hardcoded secrets: API keys, tokens, passwords, private
-        keys, credentials. Also flag base64 strings >32 chars in config,
-        URLs with embedded credentials, variables named api_key/secret/
-        token/password assigned string literals.
-      mode: "error"
-
-    - name: "no-weak-crypto"
-      instructions: |
-        Flag MD5, SHA1, DES, RC4, 3DES, Blowfish, ECB mode usage.
-        Flag custom crypto implementations. Flag non-constant-time
-        comparison of secrets or tokens.
-      mode: "error"
-
-    - name: "no-injection-vectors"
-      instructions: |
-        Flag SQL string concatenation, shell=True with user input,
-        eval/exec on untrusted data, pickle.loads on untrusted input,
-        yaml.load without SafeLoader, os.system with variables,
-        dangerouslySetInnerHTML with user data.
-      mode: "error"
-
-    - name: "container-privileges"
-      instructions: |
-        Flag privileged: true, hostPID, hostNetwork, hostIPC,
-        SYS_ADMIN capability, running as root without justification,
-        allowPrivilegeEscalation: true in container/K8s manifests.
-      mode: "error"
-
-    - name: "no-sensitive-data-in-logs"
-      instructions: |
-        Flag logging that may expose passwords, tokens, API keys,
-        PII (email, SSN, credit card), session IDs, internal
-        hostnames, or customer data.
-      mode: "error"
-
-    - name: "ai-attribution"
-      instructions: |
-        If AI tools were used (mentioned in PR or commits), verify
-        Red Hat attribution: Assisted-by or Generated-by trailers.
-        Flag use of Co-Authored-By for AI tools.
-      mode: "warning"
 
   # Prodsec recommended path-specific instructions
   # https://github.com/RedHatProductSecurity/prodsec-skills/blob/main/.coderabbit.yaml

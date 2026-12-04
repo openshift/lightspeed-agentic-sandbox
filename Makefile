@@ -41,8 +41,8 @@ test: test-unit ## Run unit tests
 test-unit: ## Run unit tests and upload the coverage report to codecov.io
 	@echo "Running unit tests..."
 	@echo "Reports will be written to ${ARTIFACT_DIR}"
-	$(UV) run pytest tests/ -v --ignore=tests/e2e \
-		--cov=lightspeed_agentic \
+	$(UV) run pytest tests/unit -v \
+		--cov=lightspeed_agentic --cov=lightspeed_agent_core \
 		--cov-report term-missing \
 		--cov-report "xml:${ARTIFACT_DIR}/coverage_unit.xml" \
 		--junit-xml="${ARTIFACT_DIR}/junit_unit.xml"
