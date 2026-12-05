@@ -13,6 +13,8 @@ import jsonschema
 import pytest
 
 from lightspeed_agent_core.connectivity import tls
+from lightspeed_agent_core.execution_types import ProviderQueryOptions
+from lightspeed_agent_core.executor import AgentExecutor
 from lightspeed_agent_core.telemetry.tracing import AUXILIARY_GENERATION_ATTRIBUTE
 from tests.helpers import TEST_FILESYSTEM, TEST_WORKFLOW_MAX_TURNS
 from tests.unit.core.providers.test_openai_models import (
@@ -338,7 +340,7 @@ async def test_compatible_openai_deepagent_runs_skill_and_admitted_mcp_with_insp
         {"provider_env": "ok", "model_route": "ok"},
     )
     monkeypatch.setenv("OPENAI_API_KEY", "ambient-key-must-not-win")
-    provider = DeepAgentsProvider(route, filesystem=TEST_FILESYSTEM)
+    provider = DeepAgentsProvider(model_route=route, mode="batch", filesystem=TEST_FILESYSTEM)
     try:
         events = [
             event
@@ -492,10 +494,9 @@ async def test_compatible_openai_failures_return_failed_result_and_close_clients
     from opentelemetry.trace import StatusCode
 
     from lightspeed_agent_core.execution_types import AdmittedMCPProviderServer, ResolvedMCPHeader
-    from lightspeed_agent_core.providers.deepagents import DeepAgentsProvider
     from lightspeed_agent_core.providers.model_config import ResolvedModelFamily
     from lightspeed_agent_core.providers.model_router import resolve_model_route
-    from lightspeed_agentic.execution.run_agent import run_agent_query
+    from tests.helpers import run_observed_query
 
     setup_failure = case in {"mcp-initialize-error", "graph-setup-error"}
     requests: list[dict[str, Any]] = []
@@ -583,29 +584,30 @@ async def test_compatible_openai_failures_return_failed_result_and_close_clients
         )
     )
     assert route is not None
-    provider = DeepAgentsProvider(route, filesystem=TEST_FILESYSTEM)
+    provider = AgentExecutor(model_route=route, mode="batch", filesystem=TEST_FILESYSTEM)
     try:
-        result = await run_agent_query(
+        result = await run_observed_query(
             provider,
-            prompt="Report the status.",
-            system_prompt="Report the status unchanged.",
-            output_schema=schema,
-            context=None,
-            skills_dir=str(tmp_path),
+            request=ProviderQueryOptions(
+                prompt="Report the status.",
+                system_prompt="Report the status unchanged.",
+                max_turns=TEST_WORKFLOW_MAX_TURNS,
+                cwd=str(tmp_path),
+                output_schema=schema,
+                mcp_servers=[
+                    AdmittedMCPProviderServer(
+                        name="unavailable-server",
+                        url="https://mcp.example.test/mcp",
+                        headers=(ResolvedMCPHeader("Authorization", "Bearer resolved-mcp-token"),),
+                        allowed_tool_names=("read_sentinel",),
+                    )
+                ]
+                if case == "mcp-initialize-error"
+                else None,
+                tool_output_inspection_enabled=setup_failure,
+            ),
             model=route.model,
-            max_turns=TEST_WORKFLOW_MAX_TURNS,
             timeout_seconds=30,
-            tool_output_inspection_enabled=setup_failure,
-            mcp_servers=[
-                AdmittedMCPProviderServer(
-                    name="unavailable-server",
-                    url="https://mcp.example.test/mcp",
-                    headers=(ResolvedMCPHeader("Authorization", "Bearer resolved-mcp-token"),),
-                    allowed_tool_names=("read_sentinel",),
-                )
-            ]
-            if case == "mcp-initialize-error"
-            else None,
         )
         expected_clients = {
             "agent-http-error": (1, 1),

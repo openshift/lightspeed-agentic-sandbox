@@ -714,7 +714,9 @@ async def test_anthropic_classifier_uses_nonstreaming_transport_inside_agent_gra
                 telemetry_provider="anthropic",
                 structured_output_method="function_calling",
             )
-            provider = DeepAgentsProvider(route, filesystem=TEST_FILESYSTEM)
+            provider = DeepAgentsProvider(
+                model_route=route, mode="batch", filesystem=TEST_FILESYSTEM
+            )
             options = ProviderQueryOptions(
                 prompt="Run the shell command and finish.",
                 system_prompt="Follow the request.",

@@ -6,12 +6,13 @@ from __future__ import annotations
 
 import json
 import os
+from dataclasses import asdict
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 
+from lightspeed_agent_core.execution_types import ResultEvent
 from lightspeed_agent_core.inspection.errors import ToolResultSafetyInspectionFailed
 from lightspeed_agentic.batch import INPUT_DIR, BatchInput, InputReadError
 from lightspeed_agentic.execution.mcp import (
@@ -19,7 +20,7 @@ from lightspeed_agentic.execution.mcp import (
     MCPConfigError,
     MCPPolicyEntry,
 )
-from lightspeed_agentic.execution.run_agent import AgentResult
+from lightspeed_agentic.execution.run_agent import AgentResult, observe_batch
 from lightspeed_agentic.startup.config import ResolvedModelFamily, resolve_model_family
 from tests.helpers import make_model_route
 
@@ -41,6 +42,13 @@ _MOCK_FAMILY = ResolvedModelFamily("anthropic", ("ANTHROPIC_API_KEY",), hosting=
 _MOCK_ROUTE = make_model_route(Mock(), model="test-model")
 
 
+def _terminal(result: AgentResult) -> ResultEvent:
+    fields = asdict(result)
+    fields["text"] = json.dumps(fields.pop("output"))
+    fields.pop("timed_out")
+    return ResultEvent(**fields)
+
+
 class TestBatchMain:
     @pytest.mark.parametrize(
         ("hosting", "family", "base_url"),
@@ -59,7 +67,7 @@ class TestBatchMain:
     ) -> None:
         from lightspeed_agentic.batch import main
 
-        provider = SimpleNamespace(name="deepagents", aclose=AsyncMock())
+        executor = Mock(captures_native_tool_spans=False)
         result = AgentResult(output={"success": True, "summary": "done"})
         with (
             patch.dict(
@@ -84,11 +92,12 @@ class TestBatchMain:
             patch(
                 "lightspeed_agentic.batch.run_readiness_checks", return_value=(True, {})
             ) as ready,
-            patch("lightspeed_agentic.batch.DeepAgentsProvider", return_value=provider) as create,
-            patch(
-                "lightspeed_agentic.batch.run_agent_query",
+            patch("lightspeed_agentic.batch.AgentExecutor", return_value=executor) as create,
+            patch.object(
+                executor,
+                "batch_query",
                 new_callable=AsyncMock,
-                return_value=result,
+                return_value=_terminal(result),
             ) as query,
             patch("lightspeed_agentic.batch.publish_agent_result") as publish,
             patch("lightspeed_agentic.batch.write_termination_log"),
@@ -98,16 +107,16 @@ class TestBatchMain:
 
         resolve_family.assert_called_once_with()
         assert ready.call_args.args[0].name == family
-        assert len(create.call_args.args) == 1
+        assert not create.call_args.args
+        assert create.call_args.kwargs["mode"] == "batch"
         filesystem = create.call_args.kwargs["filesystem"]
         assert filesystem.startup_input_dir == Path(INPUT_DIR)
         assert filesystem.artifacts_dir == Path("/home/agent/.deepagents")
         assert filesystem.inherit_shell_env is True
         assert create.call_args.kwargs["tool_output_redaction_enabled"] is False
-        assert ready.call_args.args[1] is create.call_args.args[0]
-        assert query.call_args.kwargs["model"] == "exact-configured-model"
-        assert query.call_args.args[0] is provider
-        route = create.call_args.args[0]
+        assert ready.call_args.args[1] is create.call_args.kwargs["model_route"]
+        query.assert_awaited_once()
+        route = create.call_args.kwargs["model_route"]
         assert route.model == "exact-configured-model"
         expected_route = (
             "anthropic"
@@ -119,7 +128,6 @@ class TestBatchMain:
             else f"{hosting}/{family if hosting == 'vertex' else 'anthropic'}"
         )
         assert route.route == expected_route
-        provider.aclose.assert_awaited_once_with()
         assert publish.call_args.args[1] == result.output
         exit_mock.assert_not_called()
 
@@ -227,17 +235,18 @@ class TestBatchMain:
                 "lightspeed_agentic.batch.run_readiness_checks",
                 return_value=(True, {"provider_env": "ok"}),
             ),
-            patch("lightspeed_agentic.batch.DeepAgentsProvider") as provider_cls,
-            patch("lightspeed_agentic.batch.run_agent_query", new_callable=AsyncMock) as run_query,
+            patch(
+                "lightspeed_agentic.batch.AgentExecutor", return_value=Mock(batch_query=AsyncMock())
+            ) as create,
+            patch("lightspeed_agentic.batch.observe_batch", wraps=observe_batch) as observe,
             patch("lightspeed_agentic.batch.publish_agent_result") as publish,
             patch("lightspeed_agentic.batch.otel_runtime_enabled", return_value=True),
             patch("lightspeed_agentic.batch.init_tracer") as init_tracer,
             patch("lightspeed_agentic.batch.shutdown_tracer"),
             patch("lightspeed_agentic.batch.sys.exit") as exit_mock,
         ):
-            provider = provider_cls.return_value
-            provider.name = "deepagents"
-            run_query.return_value = agent_result
+            run_query = create.return_value.batch_query
+            run_query.return_value = _terminal(agent_result)
             order: list[str] = []
             init_tracer.side_effect = lambda **_kwargs: order.append("tracer")
 
@@ -266,21 +275,21 @@ class TestBatchMain:
             discover_mcp.assert_awaited_once_with(["parsed-server"])
             assert order == ["tracer", "admission"]
             split_mcp.assert_called_once_with([])
-            assert run_query.call_args.kwargs["mcp_servers"] == [
+            assert run_query.call_args.kwargs["request"].mcp_servers == [
                 AdmittedMCPProviderServer(
                     name="admitted",
                     url="https://mcp.example/mcp",
                     allowed_tool_names=("get_pod",),
                 )
             ]
-            system_prompt = run_query.call_args.kwargs["system_prompt"]
+            system_prompt = run_query.call_args.kwargs["request"].system_prompt
             assert system_prompt.startswith("You are an AI agent.\n\n")
             assert '"server": "admitted"' in system_prompt
             assert '"tool": "delete_pod"' in system_prompt
-            assert run_query.call_args.kwargs["agenticrun_uid"] == "run-uid"
-            assert run_query.call_args.kwargs["step"] == "execution"
-            assert run_query.call_args.kwargs["timeout_seconds"] == 300
-            assert run_query.call_args.kwargs["max_turns"] == 200
+            assert observe.call_args.kwargs["agenticrun_uid"] == "run-uid"
+            assert observe.call_args.kwargs["step"] == "execution"
+            assert observe.call_args.kwargs["timeout_seconds"] == 300
+            assert run_query.call_args.kwargs["request"].max_turns == 200
             exit_mock.assert_not_called()
 
     def test_safety_failure_writes_marker_without_publishing_result(self) -> None:
@@ -294,18 +303,16 @@ class TestBatchMain:
             patch("lightspeed_agentic.batch.parse_agent_timeout", return_value=300),
             patch("lightspeed_agentic.batch.parse_max_turns", return_value=200),
             patch("lightspeed_agentic.batch.run_readiness_checks", return_value=(True, {})),
-            patch("lightspeed_agentic.batch.DeepAgentsProvider") as provider_cls,
             patch(
-                "lightspeed_agentic.batch.run_agent_query",
-                new_callable=AsyncMock,
-                side_effect=ToolResultSafetyInspectionFailed(),
+                "lightspeed_agentic.batch.AgentExecutor",
+                return_value=Mock(
+                    batch_query=AsyncMock(side_effect=ToolResultSafetyInspectionFailed())
+                ),
             ),
             patch("lightspeed_agentic.batch.publish_agent_result") as publish,
             patch("lightspeed_agentic.batch.write_termination_log") as write_log,
             patch("lightspeed_agentic.batch.sys.exit") as exit_mock,
         ):
-            provider_cls.return_value.name = "deepagents"
-
             from lightspeed_agentic.batch import main
 
             main()
@@ -333,22 +340,30 @@ class TestBatchMain:
             patch("lightspeed_agentic.batch.parse_mcp_servers", return_value=[]),
             patch("lightspeed_agentic.batch.parse_agent_timeout", return_value=300),
             patch("lightspeed_agentic.batch.parse_max_turns", return_value=200),
-            patch("lightspeed_agentic.batch.DeepAgentsProvider") as provider_cls,
-            patch("lightspeed_agentic.batch.run_agent_query", new_callable=AsyncMock) as run_query,
+            patch(
+                "lightspeed_agentic.batch.AgentExecutor", return_value=Mock(batch_query=AsyncMock())
+            ) as create,
+            patch("lightspeed_agentic.batch.observe_batch", wraps=observe_batch) as observe,
             patch("lightspeed_agentic.batch.publish_agent_result"),
             patch("lightspeed_agentic.batch.otel_runtime_enabled", return_value=False),
         ):
-            provider = provider_cls.return_value
-            provider.name = "deepagents"
-            run_query.return_value = AgentResult(
-                output={"success": True, "summary": "done", "options": [], "actionRequired": False},
+            run_query = create.return_value.batch_query
+            run_query.return_value = _terminal(
+                AgentResult(
+                    output={
+                        "success": True,
+                        "summary": "done",
+                        "options": [],
+                        "actionRequired": False,
+                    },
+                )
             )
 
             from lightspeed_agentic.batch import main
 
             main()
 
-            assert run_query.call_args.kwargs["capture_content"] is True
+            assert observe.call_args.kwargs["capture_content"] is True
 
     def test_capture_content_opt_out_when_audit_enabled(self) -> None:
         with (
@@ -372,25 +387,28 @@ class TestBatchMain:
             patch("lightspeed_agentic.batch.parse_mcp_servers", return_value=[]),
             patch("lightspeed_agentic.batch.parse_agent_timeout", return_value=300),
             patch("lightspeed_agentic.batch.parse_max_turns", return_value=200),
-            patch("lightspeed_agentic.batch.DeepAgentsProvider") as provider_cls,
-            patch("lightspeed_agentic.batch.run_agent_query", new_callable=AsyncMock) as run_query,
+            patch(
+                "lightspeed_agentic.batch.AgentExecutor", return_value=Mock(batch_query=AsyncMock())
+            ) as create,
+            patch("lightspeed_agentic.batch.observe_batch", wraps=observe_batch) as observe,
             patch("lightspeed_agentic.batch.publish_agent_result"),
             patch("lightspeed_agentic.batch.otel_runtime_enabled", return_value=False),
         ):
-            provider = provider_cls.return_value
-            provider.name = "deepagents"
-            run_query.return_value = AgentResult(
-                output={"success": True, "summary": "done"},
+            run_query = create.return_value.batch_query
+            run_query.return_value = _terminal(
+                AgentResult(
+                    output={"success": True, "summary": "done"},
+                )
             )
 
             from lightspeed_agentic.batch import main
 
             main()
 
-            assert run_query.call_args.kwargs["capture_content"] is False
+            assert observe.call_args.kwargs["capture_content"] is False
 
-    def test_passes_traceparent_env_to_run_agent_query(self) -> None:
-        """TRACEPARENT env from operator pod spec is forwarded to run_agent_query."""
+    def test_passes_traceparent_env_to_batch_observer(self) -> None:
+        """TRACEPARENT env from operator pod spec is forwarded to batch telemetry."""
         traceparent = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
 
         with (
@@ -410,29 +428,32 @@ class TestBatchMain:
             patch("lightspeed_agentic.batch.parse_mcp_servers", return_value=[]),
             patch("lightspeed_agentic.batch.parse_agent_timeout", return_value=300),
             patch("lightspeed_agentic.batch.parse_max_turns", return_value=200),
-            patch("lightspeed_agentic.batch.DeepAgentsProvider") as provider_cls,
-            patch("lightspeed_agentic.batch.run_agent_query", new_callable=AsyncMock) as run_query,
+            patch(
+                "lightspeed_agentic.batch.AgentExecutor", return_value=Mock(batch_query=AsyncMock())
+            ) as create,
+            patch("lightspeed_agentic.batch.observe_batch", wraps=observe_batch) as observe,
             patch("lightspeed_agentic.batch.publish_agent_result"),
             patch("lightspeed_agentic.batch.otel_runtime_enabled", return_value=False),
             patch("lightspeed_agentic.batch.sys.exit") as exit_mock,
         ):
-            provider = provider_cls.return_value
-            provider.name = "deepagents"
-            run_query.return_value = AgentResult(
-                output={
-                    "success": True,
-                    "summary": "done",
-                    "options": [{"title": "fix"}],
-                    "actionRequired": True,
-                    "diagnosis": {"summary": "s", "rootCause": "r"},
-                },
+            run_query = create.return_value.batch_query
+            run_query.return_value = _terminal(
+                AgentResult(
+                    output={
+                        "success": True,
+                        "summary": "done",
+                        "options": [{"title": "fix"}],
+                        "actionRequired": True,
+                        "diagnosis": {"summary": "s", "rootCause": "r"},
+                    },
+                )
             )
 
             from lightspeed_agentic.batch import main
 
             main()
 
-            assert run_query.call_args.kwargs["traceparent"] == traceparent
+            assert observe.call_args.kwargs["traceparent"] == traceparent
             exit_mock.assert_not_called()
 
     def test_readiness_failure_writes_termination_log_and_exits(self) -> None:
@@ -489,7 +510,7 @@ class TestBatchMain:
                 side_effect=AssertionError("discovery must not run"),
             ),
             patch(
-                "lightspeed_agentic.batch.DeepAgentsProvider",
+                "lightspeed_agentic.batch.AgentExecutor",
                 side_effect=AssertionError("provider must not be constructed"),
             ),
             patch("lightspeed_agentic.batch.write_termination_log") as write_log,
@@ -529,7 +550,7 @@ class TestBatchMain:
                 side_effect=AssertionError("discovery must not run"),
             ),
             patch(
-                "lightspeed_agentic.batch.DeepAgentsProvider",
+                "lightspeed_agentic.batch.AgentExecutor",
                 side_effect=AssertionError("provider must not be constructed"),
             ),
             patch("lightspeed_agentic.batch.write_termination_log") as write_log,
@@ -620,8 +641,7 @@ class TestBatchMain:
             patch("lightspeed_agentic.batch.run_readiness_checks") as readiness,
             patch("lightspeed_agentic.batch.init_tracer") as init_tracer,
             patch("lightspeed_agentic.batch.discover_and_admit_mcp_servers") as discover,
-            patch("lightspeed_agentic.batch.DeepAgentsProvider") as provider,
-            patch("lightspeed_agentic.batch.run_agent_query") as query,
+            patch("lightspeed_agentic.batch.AgentExecutor") as provider,
             patch("lightspeed_agentic.batch.publish_agent_result") as publish,
             patch("lightspeed_agentic.batch.write_termination_log") as write_log,
             pytest.raises(SystemExit) as exit_info,
@@ -634,7 +654,6 @@ class TestBatchMain:
         init_tracer.assert_not_called()
         discover.assert_not_called()
         provider.assert_not_called()
-        query.assert_not_called()
         publish.assert_not_called()
 
     def test_reasoning_config_failure_before_tracer_writes_termination_log(self) -> None:
@@ -673,22 +692,24 @@ class TestBatchMain:
                 return_value=(True, {"provider_env": "ok"}),
             ),
             patch("lightspeed_agentic.batch.otel_runtime_enabled", return_value=False),
-            patch("lightspeed_agentic.batch.DeepAgentsProvider") as provider_cls,
-            patch("lightspeed_agentic.batch.run_agent_query", new_callable=AsyncMock) as run_query,
+            patch(
+                "lightspeed_agentic.batch.AgentExecutor", return_value=Mock(batch_query=AsyncMock())
+            ) as create,
             patch("lightspeed_agentic.batch.publish_agent_result"),
             patch("lightspeed_agentic.batch.init_tracer") as init_tracer,
             patch("lightspeed_agentic.batch.shutdown_tracer") as shutdown_tracer,
         ):
-            provider = provider_cls.return_value
-            provider.name = "deepagents"
-            run_query.return_value = AgentResult(
-                output={
-                    "success": True,
-                    "summary": "done",
-                    "options": [{"title": "fix"}],
-                    "actionRequired": True,
-                    "diagnosis": {"summary": "s", "rootCause": "r"},
-                },
+            run_query = create.return_value.batch_query
+            run_query.return_value = _terminal(
+                AgentResult(
+                    output={
+                        "success": True,
+                        "summary": "done",
+                        "options": [{"title": "fix"}],
+                        "actionRequired": True,
+                        "diagnosis": {"summary": "s", "rootCause": "r"},
+                    },
+                )
             )
 
             from lightspeed_agentic.batch import main
@@ -764,11 +785,13 @@ class TestBatchMain:
                 "lightspeed_agentic.batch.run_readiness_checks",
                 return_value=(True, {"provider_env": "ok"}),
             ),
-            patch("lightspeed_agentic.batch.DeepAgentsProvider") as provider_cls,
             patch(
-                "lightspeed_agentic.batch.run_agent_query",
-                new_callable=AsyncMock,
-                return_value=AgentResult(output={"success": True, "summary": "ok"}),
+                "lightspeed_agentic.batch.AgentExecutor",
+                return_value=Mock(
+                    batch_query=AsyncMock(
+                        return_value=ResultEvent(text='{"success": true, "summary": "ok"}')
+                    )
+                ),
             ),
             patch(
                 "lightspeed_agentic.batch.publish_agent_result",
@@ -780,8 +803,6 @@ class TestBatchMain:
             patch("lightspeed_agentic.batch.shutdown_tracer"),
             patch("lightspeed_agentic.batch.sys.exit") as exit_mock,
         ):
-            provider_cls.return_value.name = "deepagents"
-
             from lightspeed_agentic.batch import main
 
             main()

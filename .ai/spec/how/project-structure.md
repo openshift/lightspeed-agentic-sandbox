@@ -13,7 +13,7 @@ Do not maintain a duplicate path inventory here.
 | `providers.model_router.resolve_model_route(model_family=...)` | Reuse that family; return an Anthropic, Vertex/Google, native/custom OpenAI, or Azure model route without constructing clients; unsupported Vertex families are rejected earlier by `resolve_model_family()` |
 | `run_readiness_checks(model_family, model_route)` | R1 credential env (+ file paths) and route parameters before LLM (`readiness.py`) |
 | `providers.deepagents.DeepAgentsProvider(model_route)` | Construct the shared adapter directly with the resolved model route |
-| `run_agent_query()` | Shared agent execution (`run_agent.py`) |
+| `AgentExecutor.batch_query()` / `observe_batch()` | Shared agent execution and sandbox observability (`execution/run_agent.py`) |
 | `publish_agent_result()` | Result CR create + status via Kubernetes API |
 | `init_tracer` / `shutdown_tracer` | OTel TracerProvider setup/teardown in `batch.main()` |
 
@@ -22,7 +22,7 @@ Do not maintain a duplicate path inventory here.
 - **Package:** `lightspeed_agentic` under `src/` (hatchling src-layout).
 - **Provider adapter:** `providers/deepagents.py` exports the single active provider class, receiving a resolved model route for Anthropic, Vertex/Google, native/custom OpenAI, and Azure. The legacy OpenAI adapter is removed; Vertex supports only Anthropic and Google models.
 - **Model routing/construction:** `config.py` defines provider settings, resolved Anthropic credential values, cloud credential references, and `ModelParameters`; `providers/model_router.py` defines `ResolvedModelRoute` and the `ModelCreator` callable alias. `providers/models/anthropic.py` provides direct, Bedrock, and Vertex Anthropic constructors; `providers/models/gemini.py` constructs the Vertex Gemini model; `providers/models/openai.py` constructs native Responses and compatible Chat Completions models with their respective schema translators. Optional SDK imports remain lazy.
-- **Batch / agent:** `batch.py` (entrypoint + input reading), `run_agent.py` (provider query loop).
+- **Batch / agent:** `batch.py` (entrypoint + input reading), `execution/run_agent.py` (context formatting, observability, and batch result mapping).
 - **Publish results:** `publish_results/publish.py`, `publish_results/status.py`.
 - **Observability modules:** `audit.py` (span events), `metrics.py` (histograms), `tracing.py` (TracerProvider + traceparent parsing).
 - **Config / MCP / readiness:** `config.py` maps `LIGHTSPEED_*` → SDK env; `mcp.py` parses `LIGHTSPEED_MCP_SERVERS`; `readiness.py` runs `run_readiness_checks()` at batch startup (see `health-probes.md`).

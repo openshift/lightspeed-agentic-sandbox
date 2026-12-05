@@ -356,7 +356,8 @@ def test_batch_preserves_step_limit_recovery_advisory(
     from lightspeed_agent_core.execution_types import ResultEvent
     from lightspeed_agent_core.providers.deepagents import DeepAgentsProvider
 
-    async def recovered_query(_self: Any, _options: Any) -> AsyncIterator[Any]:
+    async def recovered_query(_self: Any, options: Any) -> AsyncIterator[Any]:
+        del options
         yield ResultEvent(
             text='{"success": true, "summary": "Recovered findings"}',
             step_limit_recovered=True,
@@ -674,7 +675,6 @@ def test_batch_interruption_preserves_outcome_and_closes_clients(
     clients: dict[str, Any] = {}
     original_wait_for = asyncio.wait_for
     original_run = asyncio.run
-    original_aclose = DeepAgentsProvider.aclose
     original_log = EventLogger.log
     clock_now = 1000.0
     provider_deadlines: list[float | None] = []
@@ -730,16 +730,17 @@ def test_batch_interruption_preserves_outcome_and_closes_clients(
         target_name = (
             "LangChainClassifierClient.classify"
             if target_inspection
-            else "run_agent_query.<locals>.run"
+            else "AgentExecutor.batch_query"
         )
         code = getattr(awaitable, "cr_code", None)
-        if getattr(code, "co_qualname", None) != target_name:
+        candidate = getattr(code, "co_qualname", None)
+        if candidate != target_name:
+            if target_inspection and candidate == "AgentExecutor.batch_query":
+                assert timeout == 29.0
             return await original_wait_for(awaitable, timeout)
         assert 0 < timeout <= 30
         if target_inspection:
             classifier_budgets.append(timeout)
-        else:
-            assert timeout == 30
         task = asyncio.create_task(awaitable)
         try:
             # Synchronize on actual pending work; the outer test watchdog bounds this wait.
@@ -761,10 +762,6 @@ def test_batch_interruption_preserves_outcome_and_closes_clients(
     def observe_event(self: Any, event: Any) -> None:
         events.append(f"event:{event.type}")
         original_log(self, event)
-
-    async def observe_provider_close(self: Any) -> None:
-        await original_aclose(self)
-        events.append("provider:closed")
 
     class TrackedClient:
         def __init__(self, role: str) -> None:
@@ -826,6 +823,7 @@ def test_batch_interruption_preserves_outcome_and_closes_clients(
 
     if interruption == "inspection-deadline":
         from lightspeed_agent_core.inspection.inspector import inspect_tool_result
+        from lightspeed_agentic import batch
         from lightspeed_agentic.execution import run_agent
 
         # Control runner/inspection budget arithmetic without changing asyncio's real clock.
@@ -843,6 +841,9 @@ def test_batch_interruption_preserves_outcome_and_closes_clients(
             return inspect_tool_result(*args, **kwargs, monotonic=controlled_clock)
 
         monkeypatch.setattr(run_agent, "time", SimpleNamespace(monotonic=controlled_clock))
+        # One second elapses between computing the deadline and starting the wait.
+        batch_clock = iter((1000.0, 1001.0))
+        monkeypatch.setattr(batch, "time", SimpleNamespace(monotonic=batch_clock.__next__))
         monkeypatch.setattr(DeepAgentsProvider, "query", observe_query)
         monkeypatch.setattr(
             "lightspeed_agent_core.inspection.inspector.inspect_tool_result", observe_inspection
@@ -850,7 +851,6 @@ def test_batch_interruption_preserves_outcome_and_closes_clients(
 
     monkeypatch.setattr(asyncio, "run", run_with_watchdog)
     monkeypatch.setattr(asyncio, "wait_for", interrupt_when_entered)
-    monkeypatch.setattr(DeepAgentsProvider, "aclose", observe_provider_close)
     monkeypatch.setattr(EventLogger, "log", observe_event)
     with _scripted_batch(
         tmp_path,
@@ -901,5 +901,25 @@ def test_batch_interruption_preserves_outcome_and_closes_clients(
     assert "event:tool_result" not in events
     assert set(clients) == ({"main"} if stage in ("main", "tool") else {"main", stage})
     assert all(client.close_count == 1 for client in clients.values())
-    assert events[-1] == "provider:closed"
     assert "PRIVATE-INTERRUPTED-TOOL-OUTPUT" not in json.dumps(calls)
+
+
+def test_invalid_context_publishes_failure_without_constructing_model(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def unexpected_model(*_args: Any, **_kwargs: Any) -> None:
+        pytest.fail("Invalid context must not construct a model")
+
+    with _scripted_batch(
+        tmp_path, monkeypatch, kind="ExecutionResult", schema={}, create_model=unexpected_model
+    ) as (main, _, calls, termination_path):
+        (tmp_path / "input" / "context").write_text(
+            json.dumps({"approvedOption": {"title": "only title"}})
+        )
+        main()
+
+    assert not termination_path.exists()
+    assert [operation for operation, _ in calls] == ["create", "status"]
+    failure_reason = calls[1][1]["body"]["status"]["failureReason"]
+    assert "Invalid context:" in failure_reason
+    assert "approvedOption.diagnosis" in failure_reason

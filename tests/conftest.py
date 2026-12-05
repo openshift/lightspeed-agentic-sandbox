@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from typing import Any
 
 import pytest
@@ -11,15 +11,17 @@ from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor, SpanExporter, SpanExportResult
 
 from lightspeed_agent_core.execution_types import (
-    AgentProvider,
     ProviderEvent,
     ProviderQueryOptions,
     ResultEvent,
 )
+from lightspeed_agent_core.executor import AgentExecutor
 
 
-class MockProvider(AgentProvider):
-    """Provider that yields a configurable sequence of events."""
+class MockExecutor(AgentExecutor):
+    """Executor that yields a configurable sequence of events."""
+
+    captures_native_tool_spans = False
 
     def __init__(self, events: list[ProviderEvent] | None = None) -> None:
         self._events = events or [
@@ -30,11 +32,10 @@ class MockProvider(AgentProvider):
             ),
         ]
 
-    @property
-    def name(self) -> str:
-        return "mock"
-
-    async def query(self, _options: ProviderQueryOptions) -> AsyncIterator[ProviderEvent]:
+    async def streaming_query(
+        self, *, request: ProviderQueryOptions
+    ) -> AsyncGenerator[ProviderEvent, None]:
+        del request
         for event in self._events:
             yield event
 
@@ -67,5 +68,5 @@ def span_exporter():
 
 
 @pytest.fixture
-def mock_provider() -> MockProvider:
-    return MockProvider()
+def mock_executor() -> MockExecutor:
+    return MockExecutor()

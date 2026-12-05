@@ -28,14 +28,15 @@ async def test_admitted_mcp_tool_namespace_is_unambiguous(
     from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
     from langchain_core.messages import AIMessage
 
-    from lightspeed_agent_core.providers.deepagents import DeepAgentsProvider
+    from lightspeed_agent_core.execution_types import ProviderQueryOptions
+    from lightspeed_agent_core.executor import AgentExecutor
     from lightspeed_agentic.execution.mcp import (
         ResolvedMCPHeader,
         ResolvedMCPServer,
         discover_and_admit_mcp_servers,
         split_admitted_mcp_servers,
     )
-    from lightspeed_agentic.execution.run_agent import run_agent_query
+    from tests.helpers import run_observed_query
 
     collisions = scenario in ("within-server", "across-servers")
     catalogs = (
@@ -136,21 +137,22 @@ async def test_admitted_mcp_tool_namespace_is_unambiguous(
         responses=[AIMessage(content=('{"injectionDetected":false,"category":"none"}'))]
     )
     models = iter((main, classifier))
-    result = await run_agent_query(
-        DeepAgentsProvider(
-            make_model_route(lambda _parameters, _reasoning: next(models)),
+    result = await run_observed_query(
+        AgentExecutor(
+            model_route=make_model_route(lambda _parameters, _reasoning: next(models)),
+            mode="batch",
             filesystem=TEST_FILESYSTEM,
         ),
-        prompt="Look up findings.",
-        system_prompt="Report findings.",
-        output_schema=None,
-        context=None,
-        skills_dir=str(tmp_path),
+        request=ProviderQueryOptions(
+            prompt="Look up findings.",
+            system_prompt="Report findings.",
+            max_turns=10,
+            cwd=str(tmp_path),
+            mcp_servers=servers,
+            tool_output_inspection_enabled=inspection_enabled,
+        ),
         model="offline-model",
-        max_turns=10,
         timeout_seconds=30,
-        mcp_servers=servers,
-        tool_output_inspection_enabled=inspection_enabled,
     )
     if collisions:
         assert result.output == {

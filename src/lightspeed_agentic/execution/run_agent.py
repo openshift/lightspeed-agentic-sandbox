@@ -6,6 +6,8 @@ import asyncio
 import json
 import logging
 import time
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -14,15 +16,16 @@ from opentelemetry import trace
 from opentelemetry.trace import SpanKind, StatusCode
 
 from lightspeed_agent_core.execution_types import (
-    AdmittedMCPProviderServer,
-    AgentProvider,
     MCPInitializationError,
     MCPToolNameCollisionError,
+    ProviderEvent,
     ProviderQueryOptions,
+    ResultEvent,
     ToolExecutionError,
 )
+from lightspeed_agent_core.executor import MissingResultError
 from lightspeed_agent_core.inspection.errors import ToolResultSafetyInspectionFailed
-from lightspeed_agent_core.providers.token_usage import InvocationUsage, QueryUsage, summarize_usage
+from lightspeed_agent_core.providers.token_usage import QueryUsage, summarize_usage
 from lightspeed_agent_core.telemetry.audit import AuditLogger
 from lightspeed_agent_core.telemetry.metrics import operation_duration, token_usage
 from lightspeed_agent_core.telemetry.tracing import with_span_correlation
@@ -151,68 +154,51 @@ def format_context_prefix(context: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
-async def run_agent_query(
-    provider: AgentProvider,
+@contextmanager
+def observe_batch(
     *,
-    prompt: str,
-    system_prompt: str,
-    output_schema: dict[str, Any] | None,
-    context: dict[str, Any] | None,
-    skills_dir: str,
+    request: ProviderQueryOptions,
     model: str,
-    max_turns: int,
     timeout_seconds: int,
-    mcp_servers: list[AdmittedMCPProviderServer] | None = None,
-    reasoning_config: dict[str, Any] | None = None,
-    tool_output_inspection_enabled: bool = True,
+    captures_native_tool_spans: bool,
     audit_enabled: bool = False,
     capture_content: bool = False,
     agenticrun_uid: str = "",
     traceparent: str | None = None,
     step: str = "",
-) -> AgentResult:
-    """Run the provider agent and return structured output for Result CR publishing.
-
-    When ``traceparent`` is set (W3C value from operator ``TRACEPARENT`` env),
-    the agent invocation span is a child of the operator phase span. When unset
-    or invalid, a new trace ID is generated (graceful degradation).
-    """
-    if context:
-        try:
-            prefix = format_context_prefix(context)
-        except ContextFormatError as exc:
-            return AgentResult(output={"success": False, "summary": str(exc)})
-        prompt = f"{prefix}\n\n{prompt}"
-
+) -> Iterator[
+    tuple[Callable[[ProviderEvent], None], Callable[[ResultEvent | Exception], AgentResult]]
+]:
+    """Record sandbox telemetry and translate batch outcomes for publishing."""
     trace_id, trace_ctx = parse_traceparent(traceparent)
     tracer = get_tracer()
     audit_logger = AuditLogger(
         enabled=audit_enabled,
         capture_content=capture_content,
-        capture_tool_spans=not provider.captures_native_tool_spans,
+        capture_tool_spans=not captures_native_tool_spans,
     )
 
     logger.info(
         "[agent] Starting query (model=%s, provider=%s, trace_id=%s)",
         model,
-        provider.name,
+        "deepagents",
         trace_id,
     )
 
     start_time = time.monotonic()
-    text = ""
-    input_tokens: int | None = None
-    output_tokens: int | None = None
-    reasoning_tokens: int | None = None
-    tool_tokens: int | None = None
-    peak_input_tokens: int | None = None
-    response_model = ""
-    step_limit_recovered = False
-    usage = InvocationUsage(route_model=model)
+    result: ResultEvent | None = None
+    observed: QueryUsage | None = None
 
     def _observed_usage() -> QueryUsage:
-        """Usage observed so far, for failure paths without a terminal event."""
-        return summarize_usage(usage, usage.main_calls, model)
+        nonlocal observed
+        if observed is None:
+            usage = request.usage
+            observed = (
+                summarize_usage(usage, usage.main_calls, model)
+                if usage is not None
+                else QueryUsage(None, None, None, None, None, model)
+            )
+        return observed
 
     def _stamp_observed_usage(observed: QueryUsage) -> None:
         audit_logger.complete(
@@ -246,7 +232,7 @@ async def run_agent_query(
         "gen_ai.operation.name": "invoke_agent",
         "gen_ai.request.model": model,
     }
-    if output_schema is not None:
+    if request.output_schema is not None:
         span_attrs["gen_ai.output.type"] = "json"
     agent_span = tracer.start_span(
         "invoke_agent",
@@ -257,12 +243,12 @@ async def run_agent_query(
     set_json_span_attribute(
         agent_span,
         "gen_ai.input.messages",
-        [{"role": "user", "parts": [{"type": "text", "content": prompt}]}],
+        [{"role": "user", "parts": [{"type": "text", "content": request.prompt}]}],
     )
     set_json_span_attribute(
         agent_span,
         "gen_ai.system_instructions",
-        [{"type": "text", "content": system_prompt}],
+        [{"type": "text", "content": request.system_prompt}],
     )
     span_ctx = with_span_correlation(
         trace.set_span_in_context(agent_span),
@@ -276,190 +262,141 @@ async def run_agent_query(
             token_usage.labels(
                 gen_ai_token_type="input",  # noqa: S106
                 gen_ai_request_model=model,
-                gen_ai_provider_name=provider.name,
+                gen_ai_provider_name="deepagents",
                 gen_ai_operation_name="chat",
             ).observe(in_tokens)
         if out_tokens:
             token_usage.labels(
                 gen_ai_token_type="output",  # noqa: S106
                 gen_ai_request_model=model,
-                gen_ai_provider_name=provider.name,
+                gen_ai_provider_name="deepagents",
                 gen_ai_operation_name="chat",
             ).observe(out_tokens)
         operation_duration.labels(
             gen_ai_request_model=model,
-            gen_ai_provider_name=provider.name,
+            gen_ai_provider_name="deepagents",
             gen_ai_operation_name="chat",
         ).observe(elapsed)
 
-    try:
-        event_logger = EventLogger("run")
+    def on_event(event: ProviderEvent) -> None:
+        event_logger.log(event)
+        audit_logger.process_event(event)
 
-        async def run() -> None:
-            nonlocal text, input_tokens, output_tokens, reasoning_tokens
-            nonlocal tool_tokens, peak_input_tokens, response_model, step_limit_recovered
-            token = otel_context.attach(span_ctx)
-            try:
-                result = provider.query(
-                    ProviderQueryOptions(
-                        prompt=prompt,
-                        system_prompt=system_prompt,
-                        max_turns=max_turns,
-                        cwd=skills_dir,
-                        output_schema=output_schema,
-                        mcp_servers=mcp_servers or [],
-                        reasoning_config=reasoning_config,
-                        tool_output_inspection_enabled=tool_output_inspection_enabled,
-                        deadline=time.monotonic() + timeout_seconds,
-                        usage=usage,
-                    )
-                )
-                async for event in result:
-                    event_logger.log(event)
-                    audit_logger.process_event(event)
-                    if event.type == "result":
-                        set_json_span_attribute(
-                            agent_span,
-                            "gen_ai.output.messages",
-                            [
-                                {
-                                    "role": "assistant",
-                                    "parts": [{"type": "text", "content": event.text}],
-                                }
-                            ],
-                        )
-                        text = event.text
-                        input_tokens = event.input_tokens
-                        output_tokens = event.output_tokens
-                        reasoning_tokens = event.reasoning_tokens
-                        tool_tokens = event.tool_tokens
-                        peak_input_tokens = event.peak_input_tokens
-                        response_model = event.response_model
-                        step_limit_recovered = event.step_limit_recovered
-                        break
-            finally:
-                otel_context.detach(token)
-
-        await asyncio.wait_for(run(), timeout=timeout_seconds)
-
-    except TimeoutError:
-        event_logger.flush()
-        agent_span.set_attribute("error.type", "timeout")
-        agent_span.set_status(StatusCode.ERROR, "agent run failed")
-        elapsed = time.monotonic() - start_time
-        timeout_msg = (
-            f"Agent invocation exceeded timeout of {timeout_seconds}s after {elapsed:.1f}s"
-        )
-        observed = _observed_usage()
-        _stamp_observed_usage(observed)
-        return _failure_result(observed, summary=timeout_msg, timed_out=True)
-    except asyncio.CancelledError as exc:
-        agent_span.set_attribute("error.type", type(exc).__name__)
-        agent_span.set_status(StatusCode.ERROR, "agent run failed")
-        audit_logger.close_pending_tools()
-        raise
-    except Exception as exc:
-        event_logger.flush()
-        observed = _observed_usage()
-        _stamp_observed_usage(observed)
-        if isinstance(exc, ToolResultSafetyInspectionFailed):
-            agent_span.set_attribute("error.type", type(exc).__name__)
+    def finish(outcome: ResultEvent | Exception) -> AgentResult:
+        nonlocal result
+        if isinstance(outcome, ResultEvent):
+            result = outcome
+            set_json_span_attribute(
+                agent_span,
+                "gen_ai.output.messages",
+                [{"role": "assistant", "parts": [{"type": "text", "content": result.text}]}],
+            )
+        elif not isinstance(outcome, MissingResultError):
+            exc = outcome
+            timed_out = isinstance(exc, TimeoutError)
+            agent_span.set_attribute("error.type", "timeout" if timed_out else type(exc).__name__)
             agent_span.set_status(StatusCode.ERROR, "agent run failed")
-            raise
-        agent_span.set_attribute("error.type", type(exc).__name__)
-        agent_span.set_status(StatusCode.ERROR, "agent run failed")
-        if isinstance(exc, ToolExecutionError):
-            logger.error(
-                "[agent] tool execution failed tool=%s error_type=%s",
-                exc.tool_name,
-                exc.error_type,
-            )
-            return _failure_result(observed, summary=f"Agent error: {exc}")
-        if isinstance(exc, MCPInitializationError):
-            logger.error(
-                "[agent] MCP initialization failed servers=%s error_type=%s",
-                ",".join(exc.server_names),
-                exc.error_type,
-            )
-            return _failure_result(observed, summary=f"Agent error: {exc}")
-        if isinstance(exc, MCPToolNameCollisionError):
-            logger.error(
-                "[agent] MCP tool name collision servers=%s tool=%s reason=duplicate_tool_name",
-                ",".join(exc.server_names),
-                exc.tool_name,
-            )
-            return _failure_result(observed, summary=f"Agent error: {exc}")
-        logger.exception("[agent] query error")
-        return _failure_result(observed, summary=f"Agent error: {exc}")
-    else:
+            event_logger.flush()
+            usage = _observed_usage()
+            _stamp_observed_usage(usage)
+            if timed_out:
+                elapsed = time.monotonic() - start_time
+                summary = (
+                    f"Agent invocation exceeded timeout of {timeout_seconds}s after {elapsed:.1f}s"
+                )
+            else:
+                summary = f"Agent error: {exc}"
+                if isinstance(exc, ToolExecutionError):
+                    logger.error(
+                        "[agent] tool execution failed tool=%s error_type=%s",
+                        exc.tool_name,
+                        exc.error_type,
+                    )
+                elif isinstance(exc, MCPInitializationError):
+                    logger.error(
+                        "[agent] MCP initialization failed servers=%s error_type=%s",
+                        ",".join(exc.server_names),
+                        exc.error_type,
+                    )
+                elif isinstance(exc, MCPToolNameCollisionError):
+                    logger.error(
+                        "[agent] MCP tool name collision servers=%s tool=%s "
+                        "reason=duplicate_tool_name",
+                        ",".join(exc.server_names),
+                        exc.tool_name,
+                    )
+                else:
+                    logger.error("[agent] query error", exc_info=exc)
+            return _failure_result(usage, summary=summary, timed_out=timed_out)
+
+        text = result.text if result is not None else ""
         if not text:
             agent_span.set_attribute("error.type", "empty_response")
             agent_span.set_status(StatusCode.ERROR, "agent run failed")
-            audit_logger.complete(
-                input_tokens=input_tokens,
-                output_tokens=output_tokens,
-                reasoning_tokens=reasoning_tokens,
-                span=agent_span,
-            )
-            return AgentResult(
-                output={"success": False, "summary": "Agent returned empty response"},
-                input_tokens=input_tokens,
-                output_tokens=output_tokens,
-                reasoning_tokens=reasoning_tokens,
-                tool_tokens=tool_tokens,
-                peak_input_tokens=peak_input_tokens,
-                response_model=response_model,
-            )
+            output = {"success": False, "summary": "Agent returned empty response"}
+        else:
+            try:
+                parsed = json.loads(text)
+            except json.JSONDecodeError:
+                parsed = None
+            if isinstance(parsed, dict):
+                output = {"success": True, "summary": text, **parsed}
+                logger.info("[agent] query complete: success=%s", output["success"])
+            else:
+                logger.info("[agent] query complete (text response)")
+                output = {"success": True, "summary": text}
 
-        try:
-            parsed = json.loads(text)
-            if not isinstance(parsed, dict):
-                raise TypeError("expected dict")
-            success = parsed.get("success", True)
-        except (json.JSONDecodeError, TypeError):
-            parsed = None
-            success = True
-
+        if result is None:
+            agent_result = _failure_result(
+                _observed_usage(), summary="Agent returned empty response"
+            )
+        else:
+            agent_result = AgentResult(
+                output=output,
+                input_tokens=result.input_tokens,
+                output_tokens=result.output_tokens,
+                reasoning_tokens=result.reasoning_tokens,
+                tool_tokens=result.tool_tokens,
+                peak_input_tokens=result.peak_input_tokens,
+                response_model=result.response_model,
+                step_limit_recovered=bool(text) and result.step_limit_recovered,
+            )
         audit_logger.complete(
-            input_tokens=input_tokens,
-            output_tokens=output_tokens,
-            reasoning_tokens=reasoning_tokens,
+            input_tokens=agent_result.input_tokens,
+            output_tokens=agent_result.output_tokens,
+            reasoning_tokens=agent_result.reasoning_tokens,
             span=agent_span,
         )
+        return agent_result
 
-        if parsed is not None:
-            logger.info("[agent] query complete: success=%s", success)
-            return AgentResult(
-                output={
-                    "success": success,
-                    "summary": parsed.get("summary", text),
-                    **{k: v for k, v in parsed.items() if k not in ("success", "summary")},
-                },
-                input_tokens=input_tokens,
-                output_tokens=output_tokens,
-                reasoning_tokens=reasoning_tokens,
-                tool_tokens=tool_tokens,
-                peak_input_tokens=peak_input_tokens,
-                response_model=response_model,
-                step_limit_recovered=step_limit_recovered,
-            )
-
-        logger.info("[agent] query complete (text response)")
-        return AgentResult(
-            output={"success": True, "summary": text},
-            input_tokens=input_tokens,
-            output_tokens=output_tokens,
-            reasoning_tokens=reasoning_tokens,
-            tool_tokens=tool_tokens,
-            peak_input_tokens=peak_input_tokens,
-            response_model=response_model,
-            step_limit_recovered=step_limit_recovered,
-        )
+    try:
+        event_logger = EventLogger("run")
+        token = otel_context.attach(span_ctx)
+        try:
+            yield on_event, finish
+        except (asyncio.CancelledError, ToolResultSafetyInspectionFailed) as exc:
+            agent_span.set_attribute("error.type", type(exc).__name__)
+            agent_span.set_status(StatusCode.ERROR, "agent run failed")
+            if isinstance(exc, asyncio.CancelledError):
+                audit_logger.close_pending_tools()
+            else:
+                event_logger.flush()
+                _stamp_observed_usage(_observed_usage())
+            raise
+        finally:
+            otel_context.detach(token)
     finally:
         agent_span.end()
-        observed = _observed_usage()
+        input_tokens = result.input_tokens if result is not None else None
+        output_tokens = result.output_tokens if result is not None else None
+        if input_tokens is None or output_tokens is None:
+            usage = _observed_usage()
+            if input_tokens is None:
+                input_tokens = usage.input_tokens
+            if output_tokens is None:
+                output_tokens = usage.output_tokens
         _record_metrics(
-            in_tokens=input_tokens if input_tokens is not None else observed.input_tokens,
-            out_tokens=output_tokens if output_tokens is not None else observed.output_tokens,
+            in_tokens=input_tokens,
+            out_tokens=output_tokens,
             elapsed=time.monotonic() - start_time,
         )

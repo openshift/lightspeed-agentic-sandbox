@@ -887,7 +887,7 @@ async def test_native_openai_deepagent_reads_file_and_shapes_structured_result(
         )
     )
     assert route is not None
-    provider = DeepAgentsProvider(route, filesystem=TEST_FILESYSTEM)
+    provider = DeepAgentsProvider(model_route=route, mode="batch", filesystem=TEST_FILESYSTEM)
 
     async def consume() -> None:
         async for event in provider.query(
