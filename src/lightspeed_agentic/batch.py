@@ -12,18 +12,18 @@ import json
 import logging
 import os
 import sys
+import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from lightspeed_agent_core.execution_types import AgentProvider
+from lightspeed_agent_core.execution_types import ProviderQueryOptions
+from lightspeed_agent_core.executor import AgentExecutor
 from lightspeed_agent_core.inspection.errors import ToolResultSafetyInspectionFailed
-from lightspeed_agent_core.providers.deepagents import (
-    DeepAgentsFilesystemPolicy,
-    DeepAgentsProvider,
-)
+from lightspeed_agent_core.providers.deepagents import DeepAgentsFilesystemPolicy
 from lightspeed_agent_core.providers.model_router import resolve_model_route
+from lightspeed_agent_core.providers.token_usage import InvocationUsage
 from lightspeed_agentic.execution.mcp import (
     MCPConfigError,
     MCPPolicyEntry,
@@ -32,7 +32,12 @@ from lightspeed_agentic.execution.mcp import (
     render_mcp_policy_context,
     split_admitted_mcp_servers,
 )
-from lightspeed_agentic.execution.run_agent import AgentResult, run_agent_query
+from lightspeed_agentic.execution.run_agent import (
+    AgentResult,
+    ContextFormatError,
+    format_context_prefix,
+    observe_batch,
+)
 from lightspeed_agentic.publish_results.publish import (
     PublishError,
     publish_agent_result,
@@ -139,6 +144,11 @@ def _read_optional_text(path: Path) -> str | None:
 
 
 def main() -> None:
+    """Run the batch workflow from the synchronous CLI."""
+    asyncio.run(_batch())
+
+
+async def _batch() -> None:
     """Read /input, run the agent, publish the Result CR, and exit.
 
     On input or publish infrastructure failure, writes to the termination log
@@ -198,10 +208,11 @@ def main() -> None:
             )
             otel_active = True
 
-        admitted_mcp_servers = asyncio.run(discover_and_admit_mcp_servers(mcp_servers))
+        admitted_mcp_servers = await discover_and_admit_mcp_servers(mcp_servers)
         provider_mcp_servers, mcp_policies = split_admitted_mcp_servers(admitted_mcp_servers)
-        provider = DeepAgentsProvider(
-            model_route,
+        executor = AgentExecutor(
+            model_route=model_route,
+            mode="batch",
             filesystem=DeepAgentsFilesystemPolicy(
                 startup_input_dir=Path(INPUT_DIR),
                 artifacts_dir=Path(os.environ.get("HOME", "/home/agent")) / ".deepagents",
@@ -216,7 +227,7 @@ def main() -> None:
 
         logger.info(
             "provider=%s model=%s audit=%s capture_content=%s",
-            provider.name,
+            "deepagents",
             model,
             audit_enabled,
             capture_content,
@@ -229,27 +240,46 @@ def main() -> None:
         )
         traceparent = _resolve_traceparent()
         started_at = datetime.now(UTC)
-        agent_result = asyncio.run(
-            _run_with_provider_cleanup(
-                provider,
-                prompt=inputs.query,
+        try:
+            prefix = format_context_prefix(inputs.context) if inputs.context else ""
+        except ContextFormatError as exc:
+            agent_result = AgentResult(output={"success": False, "summary": str(exc)})
+        else:
+            deadline = time.monotonic() + agent_timeout_seconds
+            request = ProviderQueryOptions(
+                prompt=f"{prefix}\n\n{inputs.query}" if prefix else inputs.query,
                 system_prompt=system_prompt,
                 output_schema=inputs.output_schema,
-                context=inputs.context,
-                skills_dir=skills_dir,
-                model=model,
+                cwd=skills_dir,
                 max_turns=agent_max_turns,
-                timeout_seconds=agent_timeout_seconds,
                 mcp_servers=provider_mcp_servers,
                 reasoning_config=reasoning_config,
                 tool_output_inspection_enabled=tool_output_inspection_enabled,
+                deadline=deadline,
+                usage=InvocationUsage(route_model=model),
+            )
+            with observe_batch(
+                request=request,
+                model=model,
+                timeout_seconds=agent_timeout_seconds,
+                captures_native_tool_spans=executor.captures_native_tool_spans,
                 audit_enabled=audit_enabled,
                 capture_content=capture_content,
                 agenticrun_uid=agenticrun_uid,
                 traceparent=traceparent,
                 step=agenticrun_phase,
-            )
-        )
+            ) as (on_event, finish):
+                try:
+                    terminal = await asyncio.wait_for(
+                        executor.batch_query(request=request, on_event=on_event),
+                        timeout=deadline - time.monotonic(),
+                    )
+                except ToolResultSafetyInspectionFailed:
+                    raise
+                except Exception as exc:
+                    agent_result = finish(exc)
+                else:
+                    agent_result = finish(terminal)
 
         completed_at = datetime.now(UTC)
         publish_agent_result(
@@ -291,17 +321,6 @@ def main() -> None:
     finally:
         if otel_active:
             shutdown_tracer()
-
-
-async def _run_with_provider_cleanup(provider: AgentProvider, **kwargs: Any) -> AgentResult:
-    """Run and close the provider on the same event loop."""
-    try:
-        return await run_agent_query(provider, **kwargs)
-    finally:
-        try:
-            await provider.aclose()
-        except Exception:
-            logger.warning("provider cleanup failed", exc_info=True)
 
 
 def _build_system_prompt(

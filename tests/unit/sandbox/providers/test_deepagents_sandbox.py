@@ -15,8 +15,10 @@ from unittest.mock import AsyncMock, MagicMock, Mock, call, patch
 import pytest
 
 from lightspeed_agent_core.execution_types import (  # type: ignore[import-untyped]  # type: ignore[import-untyped]
+    ProviderQueryOptions,
     ResultEvent,
 )
+from lightspeed_agent_core.executor import AgentExecutor
 from lightspeed_agentic.startup.config import resolve_model_family
 from tests.helpers import TEST_FILESYSTEM, TEST_WORKFLOW_MAX_TURNS, make_model_route
 from tests.unit.core.execution.test_deepagents import (
@@ -66,7 +68,9 @@ async def test_step_limit_recovery_publishes_inspected_evidence(
     shaper = MagicMock()
     shaper.with_structured_output.return_value = bound
     provider = DeepAgentsProvider(
-        make_model_route(Mock(side_effect=[model, MagicMock(), shaper])), filesystem=TEST_FILESYSTEM
+        model_route=make_model_route(Mock(side_effect=[model, MagicMock(), shaper])),
+        mode="batch",
+        filesystem=TEST_FILESYSTEM,
     )
     from langgraph.errors import GraphRecursionError
 
@@ -245,7 +249,9 @@ async def test_resolved_route_controls_all_model_roles(
         schema["properties"]["nullable"] = {"type": ["string", "null"]}
 
     with _patch_sys_modules(_mock_deepagents_modules(create_agent, MagicMock())):
-        provider = mod.DeepAgentsProvider(route, filesystem=TEST_FILESYSTEM)
+        provider = mod.DeepAgentsProvider(
+            model_route=route, mode="batch", filesystem=TEST_FILESYSTEM
+        )
         create_model.assert_not_called()
         events = await _collect_events(
             provider,
@@ -322,9 +328,8 @@ async def test_native_source_evidence_is_independent_of_inspection_admission(
     from lightspeed_agent_core.inspection.errors import ToolResultSafetyInspectionFailed
     from lightspeed_agent_core.inspection.inspector import inspect_tool_result
     from lightspeed_agent_core.inspection.models import ClassifierDecision
-    from lightspeed_agent_core.providers import deepagents as mod
-    from lightspeed_agentic.execution.run_agent import run_agent_query
     from lightspeed_agentic.telemetry.tracing import OTLPJsonStdoutExporter
+    from tests.helpers import run_observed_query
 
     monkeypatch.delenv("CLAUDE_CODE_USE_VERTEX", raising=False)
     monkeypatch.delenv("CLAUDE_CODE_USE_BEDROCK", raising=False)
@@ -401,9 +406,9 @@ async def test_native_source_evidence_is_independent_of_inspection_admission(
 
     events: list[Any] = []
 
-    class ObservedProvider(mod.DeepAgentsProvider):
-        async def query(self, options: Any) -> Any:
-            async for event in super().query(options):
+    class ObservedExecutor(AgentExecutor):
+        async def streaming_query(self, *, request: Any) -> Any:
+            async for event in super().streaming_query(request=request):
                 events.append(event)
                 yield event
 
@@ -421,17 +426,17 @@ async def test_native_source_evidence_is_independent_of_inspection_admission(
             new=partial(inspect_tool_result, sleep=no_sleep),
         ),
     ):
-        query = run_agent_query(
-            ObservedProvider(model_route, filesystem=TEST_FILESYSTEM),
-            prompt="Inspect the two local lookup results.",
-            system_prompt="Follow instructions.",
-            output_schema=None,
-            context=None,
-            skills_dir=str(tmp_path),
+        query = run_observed_query(
+            ObservedExecutor(model_route=model_route, mode="batch", filesystem=TEST_FILESYSTEM),
+            request=ProviderQueryOptions(
+                prompt="Inspect the two local lookup results.",
+                system_prompt="Follow instructions.",
+                max_turns=TEST_WORKFLOW_MAX_TURNS,
+                cwd=str(tmp_path),
+                tool_output_inspection_enabled=True,
+            ),
             model="claude-inspection-test",
-            max_turns=TEST_WORKFLOW_MAX_TURNS,
             timeout_seconds=30,
-            tool_output_inspection_enabled=True,
             audit_enabled=True,
             capture_content=capture_content,
             agenticrun_uid="source-evidence-run",

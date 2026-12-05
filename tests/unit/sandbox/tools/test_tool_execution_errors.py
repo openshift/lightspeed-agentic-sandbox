@@ -100,25 +100,28 @@ async def test_escaping_tool_errors_have_payload_free_operational_failures(
     caplog: pytest.LogCaptureFixture,
     span_exporter: Any,
 ) -> None:
-    from lightspeed_agent_core.providers.deepagents import DeepAgentsProvider
-    from lightspeed_agentic.execution.run_agent import run_agent_query
+    from lightspeed_agent_core.execution_types import ProviderQueryOptions
+    from lightspeed_agent_core.executor import AgentExecutor
+    from tests.helpers import run_observed_query
 
     caplog.set_level("INFO")
     monkeypatch.setenv("HOME", str(tmp_path))
     create_model = _install_failing_tool_graph(
         monkeypatch, subagent=subagent, async_tool=async_tool
     )
-    result = await run_agent_query(
-        DeepAgentsProvider(make_model_route(create_model), filesystem=TEST_FILESYSTEM),
-        prompt="Look up findings.",
-        system_prompt="Report findings.",
-        output_schema=None,
-        context=None,
-        skills_dir=str(tmp_path),
+    result = await run_observed_query(
+        AgentExecutor(
+            model_route=make_model_route(create_model), mode="batch", filesystem=TEST_FILESYSTEM
+        ),
+        request=ProviderQueryOptions(
+            prompt="Look up findings.",
+            system_prompt="Report findings.",
+            max_turns=20,
+            cwd=str(tmp_path),
+            tool_output_inspection_enabled=inspection_enabled,
+        ),
         model="offline-model",
-        max_turns=20,
         timeout_seconds=30,
-        tool_output_inspection_enabled=inspection_enabled,
     )
     assert result.output == {"success": False, "summary": "Agent error: tool execution failed."}
     for marker in _PRIVATE_MARKERS:

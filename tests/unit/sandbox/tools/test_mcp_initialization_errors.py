@@ -30,10 +30,14 @@ async def test_admitted_mcp_failure_has_safe_logs_and_result(
     from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
     from langchain_core.messages import AIMessage
 
-    from lightspeed_agent_core.execution_types import AdmittedMCPProviderServer, ResolvedMCPHeader
-    from lightspeed_agent_core.providers.deepagents import DeepAgentsProvider
-    from lightspeed_agentic.execution.run_agent import run_agent_query
+    from lightspeed_agent_core.execution_types import (
+        AdmittedMCPProviderServer,
+        ProviderQueryOptions,
+        ResolvedMCPHeader,
+    )
+    from lightspeed_agent_core.executor import AgentExecutor
     from lightspeed_agentic.publish_results.status import build_status
+    from tests.helpers import run_observed_query
 
     class NoModelCalls(FakeMessagesListChatModel):
         def _generate(self, *_args: Any, **_kwargs: Any) -> Any:
@@ -101,28 +105,30 @@ async def test_admitted_mcp_failure_has_safe_logs_and_result(
     )
     monkeypatch.setenv("HOME", str(tmp_path))
     caplog.set_level("INFO")
-    result = await run_agent_query(
-        DeepAgentsProvider(
-            make_model_route(lambda _parameters, _reasoning: model), filesystem=TEST_FILESYSTEM
+    result = await run_observed_query(
+        AgentExecutor(
+            model_route=make_model_route(lambda _parameters, _reasoning: model),
+            mode="batch",
+            filesystem=TEST_FILESYSTEM,
         ),
-        prompt="Look up findings.",
-        system_prompt="Report findings.",
-        output_schema=None,
-        context=None,
-        skills_dir=str(tmp_path),
+        request=ProviderQueryOptions(
+            prompt="Look up findings.",
+            system_prompt="Report findings.",
+            max_turns=10,
+            cwd=str(tmp_path),
+            mcp_servers=[
+                AdmittedMCPProviderServer(
+                    name=f"{name}-server",
+                    url=f"https://{name}-mcp.example/mcp",
+                    headers=(ResolvedMCPHeader("Authorization", "Bearer PRIVATE-MCP-CREDENTIAL"),),
+                    allowed_tool_names=("lookup",),
+                )
+                for name in ("healthy", "broken")
+            ],
+            tool_output_inspection_enabled=inspection_enabled,
+        ),
         model="offline-model",
-        max_turns=10,
         timeout_seconds=30,
-        tool_output_inspection_enabled=inspection_enabled,
-        mcp_servers=[
-            AdmittedMCPProviderServer(
-                name=f"{name}-server",
-                url=f"https://{name}-mcp.example/mcp",
-                headers=(ResolvedMCPHeader("Authorization", "Bearer PRIVATE-MCP-CREDENTIAL"),),
-                allowed_tool_names=("lookup",),
-            )
-            for name in ("healthy", "broken")
-        ],
     )
     assert result.output == {"success": False, "summary": "Agent error: MCP initialization failed."}
     now = datetime.now(UTC)
@@ -179,9 +185,12 @@ async def test_mcp_initialization_cancellation_is_not_an_operational_failure(
     from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
     from langchain_core.messages import AIMessage
 
-    from lightspeed_agent_core.execution_types import AdmittedMCPProviderServer
-    from lightspeed_agent_core.providers.deepagents import DeepAgentsProvider
-    from lightspeed_agentic.execution.run_agent import run_agent_query
+    from lightspeed_agent_core.execution_types import (
+        AdmittedMCPProviderServer,
+        ProviderQueryOptions,
+    )
+    from lightspeed_agent_core.executor import AgentExecutor
+    from tests.helpers import run_observed_query
 
     clients: list[httpx.AsyncClient] = []
 
@@ -202,25 +211,27 @@ async def test_mcp_initialization_cancellation_is_not_an_operational_failure(
     monkeypatch.setenv("HOME", str(tmp_path))
     model = FakeMessagesListChatModel(responses=[AIMessage(content="must not run")])
     task = asyncio.create_task(
-        run_agent_query(
-            DeepAgentsProvider(
-                make_model_route(lambda _parameters, _reasoning: model), filesystem=TEST_FILESYSTEM
+        run_observed_query(
+            AgentExecutor(
+                model_route=make_model_route(lambda _parameters, _reasoning: model),
+                mode="batch",
+                filesystem=TEST_FILESYSTEM,
             ),
-            prompt="Look up findings.",
-            system_prompt="Report findings.",
-            output_schema=None,
-            context=None,
-            skills_dir=str(tmp_path),
+            request=ProviderQueryOptions(
+                prompt="Look up findings.",
+                system_prompt="Report findings.",
+                max_turns=10,
+                cwd=str(tmp_path),
+                mcp_servers=[
+                    AdmittedMCPProviderServer(
+                        name="cancelled-server",
+                        url="https://cancelled-mcp.example/mcp",
+                        allowed_tool_names=("lookup",),
+                    )
+                ],
+            ),
             model="offline-model",
-            max_turns=10,
             timeout_seconds=30,
-            mcp_servers=[
-                AdmittedMCPProviderServer(
-                    name="cancelled-server",
-                    url="https://cancelled-mcp.example/mcp",
-                    allowed_tool_names=("lookup",),
-                )
-            ],
         )
     )
     try:
