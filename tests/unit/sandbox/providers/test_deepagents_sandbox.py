@@ -284,8 +284,11 @@ async def test_resolved_route_controls_all_model_roles(
         assert shaping_schema["schema"]["properties"]["status"] == {"type": "string"}
         assert shaping_schema["schema"]["additionalProperties"] is False
     elif route_id == "openai-compatible":
-        assert shaping_schema == {"name": "structured_output", "schema": schema, "strict": False}
-        assert shaping_schema["schema"] is schema
+        assert shaping_schema["name"] == "structured_output"
+        assert shaping_schema["strict"] is False
+        # The schema is a pattern-stripped copy (OLS-5065), not the original object.
+        assert "pattern" not in json.dumps(shaping_schema["schema"])
+        assert shaping_schema["schema"]["properties"]["status"] == {"type": "string"}
     elif route.structured_output_schema_mode == "raw_json_schema":
         assert shaping_schema is schema
     else:
