@@ -1196,7 +1196,7 @@ async def test_empty_batch_schema_exports_single_generation_accepted_by_bdd_veri
     """Exercise actual batch parsing, graph, runner, OTLP encoding, and BDD polling offline."""
     from langchain_core.messages import AIMessage
 
-    from lightspeed_agent_core.providers.deepagents import DeepAgentsProvider
+    from lightspeed_agent_core.executor import AgentExecutor
     from lightspeed_agentic.batch import read_batch_inputs
     from tests.e2e.steps.then import assert_otel_traces_received
     from tests.helpers import attributes, make_model_route, run_traced_query, scripted_model
@@ -1221,13 +1221,12 @@ async def test_empty_batch_schema_exports_single_generation_accepted_by_bdd_veri
             )
         ]
     )
-    provider = DeepAgentsProvider(
-        make_model_route(lambda *_args: model, model="requested-model"), filesystem=TEST_FILESYSTEM
+    provider = AgentExecutor(
+        model_route=make_model_route(lambda *_args: model, model="requested-model"),
+        mode="batch",
+        filesystem=TEST_FILESYSTEM,
     )
-    try:
-        result = await run_traced_query(provider, tmp_path, schema=inputs.output_schema)
-    finally:
-        await provider.aclose()
+    result = await run_traced_query(provider, tmp_path, schema=inputs.output_schema)
     assert result.output == {"success": True, "summary": "Blue is a primary color."}
     exported = wire_trace()
     assert sorted(span.name for span in exported) == ["chat requested-model", "invoke_agent"]
@@ -1248,7 +1247,7 @@ async def test_usage_less_trace_is_rejected_by_the_bdd_verifier(
     """The verifier's usage alarm fires on a real trace whose model reported nothing."""
     from langchain_core.messages import AIMessage
 
-    from lightspeed_agent_core.providers.deepagents import DeepAgentsProvider
+    from lightspeed_agent_core.executor import AgentExecutor
     from lightspeed_agentic.batch import read_batch_inputs
     from tests.helpers import attributes, make_model_route, run_traced_query, scripted_model
 
@@ -1262,13 +1261,12 @@ async def test_usage_less_trace_is_rejected_by_the_bdd_verifier(
     inputs = read_batch_inputs(str(tmp_path))
     monkeypatch.setenv("HOME", str(tmp_path))
     model = scripted_model([AIMessage(content="Blue is a primary color.")])
-    provider = DeepAgentsProvider(
-        make_model_route(lambda *_args: model, model="requested-model"), filesystem=TEST_FILESYSTEM
+    provider = AgentExecutor(
+        model_route=make_model_route(lambda *_args: model, model="requested-model"),
+        mode="batch",
+        filesystem=TEST_FILESYSTEM,
     )
-    try:
-        result = await run_traced_query(provider, tmp_path, schema=inputs.output_schema)
-    finally:
-        await provider.aclose()
+    result = await run_traced_query(provider, tmp_path, schema=inputs.output_schema)
     assert result.output == {"success": True, "summary": "Blue is a primary color."}
     exported = wire_trace()
     root = next(span for span in exported if span.name == "invoke_agent")

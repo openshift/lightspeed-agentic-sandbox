@@ -176,7 +176,8 @@ def _deepagents_provider(
         # The provider loads SDK modules lazily. Reloading this module would
         # replace the class while callers such as batch still hold the original.
         yield mod.DeepAgentsProvider(
-            model_route or make_model_route(MagicMock(return_value=MagicMock())),
+            model_route=model_route or make_model_route(MagicMock(return_value=MagicMock())),
+            mode="batch",
             filesystem=TEST_FILESYSTEM,
         )
 
@@ -191,7 +192,7 @@ def _real_deepagents_provider(
     import lightspeed_agent_core.providers.deepagents as provider_module
 
     return provider_module.DeepAgentsProvider(
-        make_model_route(Mock(return_value=model)), filesystem=filesystem
+        model_route=make_model_route(Mock(return_value=model)), mode="batch", filesystem=filesystem
     )
 
 
@@ -204,7 +205,8 @@ def test_deepagents_skips_redaction_rule_compilation_when_disabled(
     monkeypatch.setattr(mcp, "MCP_RULES", SimpleNamespace(compile=Mock(side_effect=AssertionError)))
 
     provider = DeepAgentsProvider(
-        make_model_route(Mock(return_value=Mock())),
+        model_route=make_model_route(Mock(return_value=Mock())),
+        mode="batch",
         filesystem=TEST_FILESYSTEM,
         tool_output_redaction_enabled=False,
     )
@@ -282,6 +284,61 @@ async def test_real_agent_enforces_caller_recursion_limit_without_success_result
 
     assert len(model_inputs) <= 2
     assert not any(isinstance(event, ResultEvent) for event in events)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("mode", "schema", "shapes"),
+    [
+        ("chat", None, False),
+        ("batch", None, False),
+        ("batch", {"type": "object", "properties": {"summary": {"type": "string"}}}, True),
+    ],
+)
+async def test_provider_shapes_only_batch_with_schema(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, mode: Any, schema: Any, shapes: bool
+) -> None:
+    from langchain_core.messages import AIMessage
+
+    from lightspeed_agent_core.providers.deepagents import DeepAgentsProvider
+
+    model, _ = _capturing_fake_chat_model([AIMessage(content="Draft answer")])
+    finalizer = AsyncMock(return_value={"summary": "Shaped answer"})
+    monkeypatch.setattr(
+        "lightspeed_agent_core.providers.deepagents._shape_structured_output", finalizer
+    )
+    provider = DeepAgentsProvider(
+        model_route=make_model_route(Mock(return_value=model)),
+        mode=mode,
+        filesystem=TEST_FILESYSTEM,
+    )
+    events = await _collect_events(
+        provider,
+        _base_options(
+            cwd=str(tmp_path), output_schema=schema, tool_output_inspection_enabled=False
+        ),
+    )
+    result = events[-1]
+    assert isinstance(result, ResultEvent)
+    if shapes:
+        finalizer.assert_awaited_once()
+        assert json.loads(result.text) == {"summary": "Shaped answer"}
+    else:
+        finalizer.assert_not_awaited()
+        assert result.text == "Draft answer"
+
+
+@pytest.mark.asyncio
+async def test_chat_rejects_output_schema_before_creating_model() -> None:
+    from lightspeed_agent_core.providers.deepagents import DeepAgentsProvider
+
+    model_factory = Mock()
+    provider = DeepAgentsProvider(
+        model_route=make_model_route(model_factory), mode="chat", filesystem=TEST_FILESYSTEM
+    )
+    with pytest.raises(ValueError, match="Chat mode does not accept an output schema"):
+        await _collect_events(provider, _base_options(output_schema={}))
+    model_factory.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -796,7 +853,9 @@ async def test_classifier_model_creation_failure_closes_main_model_and_fails_clo
     route = make_model_route(create_model, model="route-selected-model")
 
     with _patch_sys_modules(_mock_deepagents_modules(MagicMock(), MagicMock())):
-        provider = mod.DeepAgentsProvider(route, filesystem=TEST_FILESYSTEM)
+        provider = mod.DeepAgentsProvider(
+            model_route=route, mode="batch", filesystem=TEST_FILESYSTEM
+        )
         with pytest.raises(ToolResultSafetyInspectionFailed):
             await _collect_events(
                 provider,
@@ -2087,7 +2146,7 @@ class TestEventMapping:
             import lightspeed_agent_core.providers.deepagents as mod
 
             provider = mod.DeepAgentsProvider(
-                make_model_route(create_model), filesystem=TEST_FILESYSTEM
+                model_route=make_model_route(create_model), mode="batch", filesystem=TEST_FILESYSTEM
             )
             events = await _collect_events(
                 provider,
@@ -2152,7 +2211,7 @@ class TestEventMapping:
             import lightspeed_agent_core.providers.deepagents as mod
 
             provider = mod.DeepAgentsProvider(
-                make_model_route(create_model), filesystem=TEST_FILESYSTEM
+                model_route=make_model_route(create_model), mode="batch", filesystem=TEST_FILESYSTEM
             )
             events = await _collect_events(
                 provider,
@@ -2227,7 +2286,9 @@ class TestEventMapping:
                 route="bedrock/anthropic",
                 telemetry_provider="aws.bedrock",
             )
-            provider = mod.DeepAgentsProvider(route, filesystem=TEST_FILESYSTEM)
+            provider = mod.DeepAgentsProvider(
+                model_route=route, mode="batch", filesystem=TEST_FILESYSTEM
+            )
             await _collect_events(provider, _base_options(output_schema=output_schema))
 
         call_kwargs = mock_format_model.with_structured_output.call_args[1]
@@ -3056,7 +3117,7 @@ async def test_real_subagent_and_parent_acceptance_notifications_do_not_interfer
     models = iter((model, classifier))
     route = make_model_route(lambda _parameters, _reasoning: next(models))
     events = await _collect_events(
-        DeepAgentsProvider(route, filesystem=TEST_FILESYSTEM),
+        DeepAgentsProvider(model_route=route, mode="batch", filesystem=TEST_FILESYSTEM),
         _base_options(cwd=str(tmp_path), max_turns=20, tool_output_inspection_enabled=True),
     )
     results = [event for event in events if isinstance(event, ToolResultEvent)]
@@ -3115,9 +3176,9 @@ async def test_trusted_skill_does_not_approve_later_ordinary_read_with_reused_id
     events: list[Any] = []
 
     async def consume() -> None:
-        async for event in DeepAgentsProvider(route, filesystem=TEST_FILESYSTEM).query(
-            _base_options(cwd=str(tmp_path), tool_output_inspection_enabled=True)
-        ):
+        async for event in DeepAgentsProvider(
+            model_route=route, mode="batch", filesystem=TEST_FILESYSTEM
+        ).query(_base_options(cwd=str(tmp_path), tool_output_inspection_enabled=True)):
             events.append(event)
 
     with pytest.raises(ToolResultSafetyInspectionFailed):
@@ -3157,7 +3218,9 @@ async def test_query_attaches_supplied_usage_collector_to_stream_callbacks() -> 
         import lightspeed_agent_core.providers.deepagents as mod
 
         provider = mod.DeepAgentsProvider(
-            make_model_route(MagicMock(return_value=MagicMock())), filesystem=TEST_FILESYSTEM
+            model_route=make_model_route(MagicMock(return_value=MagicMock())),
+            mode="batch",
+            filesystem=TEST_FILESYSTEM,
         )
         await _collect_events(provider, _base_options(usage=collector))
 

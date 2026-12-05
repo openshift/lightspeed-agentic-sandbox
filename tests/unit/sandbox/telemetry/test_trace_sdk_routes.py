@@ -18,8 +18,8 @@ from google.auth.credentials import AnonymousCredentials
 from opentelemetry.proto.trace.v1.trace_pb2 import Status
 
 from lightspeed_agent_core.connectivity import tls
+from lightspeed_agent_core.executor import AgentExecutor
 from lightspeed_agent_core.providers import cloud_credentials
-from lightspeed_agent_core.providers.deepagents import DeepAgentsProvider
 from lightspeed_agent_core.providers.model_router import resolve_model_route
 from lightspeed_agentic.startup.config import (
     AnthropicCredentialSource,
@@ -388,8 +388,9 @@ async def test_native_sdk_metadata_and_shaping_are_reconstructable_from_otlp(
                     google_models.append(model)
                 return model
 
-            provider = DeepAgentsProvider(
-                replace(route, create_model=create_with_offline_transport),
+            provider = AgentExecutor(
+                model_route=replace(route, create_model=create_with_offline_transport),
+                mode="batch",
                 filesystem=TEST_FILESYSTEM,
             )
             try:
@@ -397,7 +398,6 @@ async def test_native_sdk_metadata_and_shaping_are_reconstructable_from_otlp(
                     provider, tmp_path, schema=schema, model=route.model
                 )
             finally:
-                await provider.aclose()
                 for model in google_models:
                     model.client.close()
                     await model.client.aio.aclose()

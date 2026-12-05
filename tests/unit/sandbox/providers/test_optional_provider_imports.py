@@ -45,7 +45,8 @@ family = ResolvedModelFamily(
 route = resolve_model_route(model_family=family)
 assert route is not None and route.route == "vertex/google"
 DeepAgentsProvider(
-    route,
+    model_route=route,
+    mode="batch",
     filesystem=DeepAgentsFilesystemPolicy(Path("/inputs"), Path("/artifacts"), False),
 )
 """

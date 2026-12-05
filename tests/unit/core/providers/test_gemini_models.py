@@ -323,7 +323,9 @@ async def test_vertex_gemini_deepagent_inspects_file_before_model_delivery(
     assert route is not None
 
     async def consume() -> None:
-        async for event in DeepAgentsProvider(route, filesystem=TEST_FILESYSTEM).query(
+        async for event in DeepAgentsProvider(
+            model_route=route, mode="batch", filesystem=TEST_FILESYSTEM
+        ).query(
             ProviderQueryOptions(
                 prompt=f"Read {sentinel_file} and report its contents.",
                 system_prompt="Report findings from the requested file.",

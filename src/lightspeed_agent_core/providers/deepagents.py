@@ -14,7 +14,7 @@ import os
 import time
 import uuid
 from collections import defaultdict, deque
-from collections.abc import AsyncIterator, Mapping, Sequence
+from collections.abc import AsyncGenerator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any, Literal, cast
@@ -28,6 +28,7 @@ from lightspeed_agent_core.execution_types import (
     MAX_TOOL_RETURN_CHARS,
     AgentProvider,
     ContentBlockStopEvent,
+    ExecutionMode,
     MCPInitializationError,
     MCPToolNameCollisionError,
     ProviderEvent,
@@ -889,12 +890,16 @@ class DeepAgentsProvider(AgentProvider):
 
     def __init__(
         self,
-        model_route: ResolvedModelRoute,
         *,
+        model_route: ResolvedModelRoute,
+        mode: ExecutionMode,
         filesystem: DeepAgentsFilesystemPolicy,
         tool_output_redaction_enabled: bool = True,
     ) -> None:
+        if mode not in ("chat", "batch"):
+            raise ValueError(f"Unsupported execution mode: {mode!r}")
         self._model_route = model_route
+        self._mode = mode
         self._filesystem = filesystem
         self._redaction_rules: CompiledRuleSet | None
         if tool_output_redaction_enabled:
@@ -908,7 +913,9 @@ class DeepAgentsProvider(AgentProvider):
     def name(self) -> str:
         return "deepagents"
 
-    async def query(self, options: ProviderQueryOptions) -> AsyncIterator[ProviderEvent]:
+    async def query(self, options: ProviderQueryOptions) -> AsyncGenerator[ProviderEvent, None]:
+        if self._mode == "chat" and options.output_schema is not None:
+            raise ValueError("Chat mode does not accept an output schema")
         parent_context = otel_context.get_current()
 
         from deepagents import create_deep_agent
@@ -987,7 +994,7 @@ class DeepAgentsProvider(AgentProvider):
         # letting the graph execute tools. Keep the original schema for validation.
         schema_model: Any | None = None
         prepared_schema: Any | None = None
-        if options.output_schema:
+        if self._mode == "batch" and options.output_schema:
             schema_model = (
                 _json_schema_to_pydantic(options.output_schema)
                 if isinstance(options.output_schema, dict)

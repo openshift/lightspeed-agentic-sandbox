@@ -34,8 +34,12 @@ from opentelemetry.trace import (
 )
 
 import lightspeed_agentic.telemetry.tracing as _tracing_mod
-from lightspeed_agent_core.execution_types import ResultEvent, ToolCallEvent, ToolResultEvent
-from lightspeed_agentic.execution.run_agent import run_agent_query
+from lightspeed_agent_core.execution_types import (
+    ProviderQueryOptions,
+    ResultEvent,
+    ToolCallEvent,
+    ToolResultEvent,
+)
 from lightspeed_agentic.telemetry.tracing import (
     get_tracer,
     init_tracer,
@@ -43,7 +47,8 @@ from lightspeed_agentic.telemetry.tracing import (
     parse_traceparent,
     shutdown_tracer,
 )
-from tests.conftest import MockProvider
+from tests.conftest import MockExecutor
+from tests.helpers import run_observed_query
 
 _TRACE_ID_RE = re.compile(r"^[0-9a-f]{32}$")
 
@@ -421,21 +426,21 @@ async def test_json_span_attributes_survive_otlp_protobuf_round_trip(span_export
     expected_tool_payload = {"text": text}
     tool_payload = json.dumps(expected_tool_payload, ensure_ascii=True, separators=(",", ":"))
 
-    await run_agent_query(
-        MockProvider(
+    await run_observed_query(
+        MockExecutor(
             events=[
                 ToolCallEvent(name="lookup", input=tool_payload, call_id="call-1"),
                 ToolResultEvent(output=tool_payload, call_id="call-1"),
                 ResultEvent(text='{"success": true, "summary": "done"}'),
             ]
         ),
-        prompt=text,
-        system_prompt=text,
-        output_schema=None,
-        context=None,
-        skills_dir="/workspace",
+        request=ProviderQueryOptions(
+            prompt=text,
+            system_prompt=text,
+            max_turns=200,
+            cwd="/workspace",
+        ),
         model="test-model",
-        max_turns=200,
         timeout_seconds=300,
     )
 

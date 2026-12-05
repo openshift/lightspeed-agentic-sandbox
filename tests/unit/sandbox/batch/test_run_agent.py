@@ -1,4 +1,4 @@
-"""Tests for run_agent_query and context formatting."""
+"""Tests for run_observed_query and context formatting."""
 
 from __future__ import annotations
 
@@ -26,27 +26,28 @@ from lightspeed_agent_core.execution_types import (
     ToolResultEvent,
 )
 from lightspeed_agent_core.inspection.errors import ToolResultSafetyInspectionFailed
+from lightspeed_agent_core.providers.token_usage import InvocationUsage
 from lightspeed_agent_core.providers.tool_result_middleware import ToolResultInspectionMiddleware
 from lightspeed_agentic.execution.run_agent import (
     ContextFormatError,
     format_context_prefix,
-    run_agent_query,
 )
-from tests.conftest import MockProvider
+from tests.conftest import MockExecutor
+from tests.helpers import run_observed_query
 
 
 @pytest.mark.asyncio
 async def test_run_agent_query_success() -> None:
     """Mock provider completes and returns a successful structured result."""
-    result = await run_agent_query(
-        MockProvider(),
-        prompt="Diagnose the issue",
-        system_prompt="You are an AI agent.",
-        output_schema=None,
-        context=None,
-        skills_dir="/workspace",
+    result = await run_observed_query(
+        MockExecutor(),
+        request=ProviderQueryOptions(
+            prompt="Diagnose the issue",
+            system_prompt="You are an AI agent.",
+            max_turns=200,
+            cwd="/workspace",
+        ),
         model="test-model",
-        max_turns=200,
         timeout_seconds=300,
     )
     assert result.output["success"] is True
@@ -54,17 +55,43 @@ async def test_run_agent_query_success() -> None:
 
 
 @pytest.mark.asyncio
+async def test_terminal_usage_does_not_trigger_fallback_summary(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from lightspeed_agent_core.providers.token_usage import InvocationUsage
+    from lightspeed_agentic.execution import run_agent
+
+    def unexpected_summary(*_args: Any) -> None:
+        pytest.fail("Terminal usage should not need the fallback summary")
+
+    monkeypatch.setattr(run_agent, "summarize_usage", unexpected_summary)
+    result = await run_observed_query(
+        MockExecutor(),
+        request=ProviderQueryOptions(
+            prompt="test",
+            system_prompt="",
+            max_turns=1,
+            cwd="/workspace",
+            usage=InvocationUsage(route_model="test-model"),
+        ),
+        model="test-model",
+        timeout_seconds=5,
+    )
+    assert (result.input_tokens, result.output_tokens) == (100, 50)
+
+
+@pytest.mark.asyncio
 async def test_run_agent_query_with_system_prompt() -> None:
     """Custom system_prompt is accepted without changing success semantics."""
-    result = await run_agent_query(
-        MockProvider(),
-        prompt="test",
-        system_prompt="Custom persona",
-        output_schema=None,
-        context=None,
-        skills_dir="/workspace",
+    result = await run_observed_query(
+        MockExecutor(),
+        request=ProviderQueryOptions(
+            prompt="test",
+            system_prompt="Custom persona",
+            max_turns=200,
+            cwd="/workspace",
+        ),
         model="test-model",
-        max_turns=200,
         timeout_seconds=300,
     )
     assert result.output["success"] is True
@@ -116,30 +143,29 @@ async def test_run_agent_query_with_context(
         ),
     ]
 
-    class RecordingProvider(MockProvider):
+    class RecordingProvider(MockExecutor):
         def __init__(self) -> None:
             super().__init__(events=events)
             self.options: ProviderQueryOptions | None = None
 
-        @property
-        def name(self) -> str:
-            return "deepagents"
-
-        async def query(self, options: ProviderQueryOptions) -> AsyncIterator[ProviderEvent]:
-            self.options = options
-            async for event in super().query(options):
+        async def streaming_query(
+            self, *, request: ProviderQueryOptions
+        ) -> AsyncIterator[ProviderEvent]:
+            self.options = request
+            async for event in super().streaming_query(request=request):
                 yield event
 
     provider = RecordingProvider()
-    result = await run_agent_query(
+    result = await run_observed_query(
         provider,
-        prompt=prompt,
-        system_prompt=system_prompt,
-        output_schema=output_schema,
-        context=context,
-        skills_dir="/workspace",
+        request=ProviderQueryOptions(
+            prompt=format_context_prefix(context) + "\n\n" + prompt,
+            system_prompt=system_prompt,
+            max_turns=200,
+            cwd="/workspace",
+            output_schema=output_schema,
+        ),
         model="test-model",
-        max_turns=200,
         timeout_seconds=300,
         audit_enabled=audit_enabled,
         capture_content=capture_content,
@@ -221,15 +247,16 @@ async def test_run_agent_query_with_context(
 async def test_run_agent_query_with_output_schema() -> None:
     """output_schema is forwarded to the provider query options."""
     schema = {"type": "object", "properties": {"success": {"type": "boolean"}}}
-    result = await run_agent_query(
-        MockProvider(),
-        prompt="test",
-        system_prompt="You are an AI agent.",
-        output_schema=schema,
-        context=None,
-        skills_dir="/workspace",
+    result = await run_observed_query(
+        MockExecutor(),
+        request=ProviderQueryOptions(
+            prompt="test",
+            system_prompt="You are an AI agent.",
+            max_turns=200,
+            cwd="/workspace",
+            output_schema=schema,
+        ),
         model="test-model",
-        max_turns=200,
         timeout_seconds=300,
     )
     assert result.output["success"] is True
@@ -239,15 +266,15 @@ async def test_run_agent_query_with_output_schema() -> None:
 async def test_run_agent_query_accepts_traceparent(span_exporter) -> None:
     """W3C traceparent links the invocation span to the remote phase span."""
     traceparent = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
-    result = await run_agent_query(
-        MockProvider(),
-        prompt="test",
-        system_prompt="You are an AI agent.",
-        output_schema=None,
-        context=None,
-        skills_dir="/workspace",
+    result = await run_observed_query(
+        MockExecutor(),
+        request=ProviderQueryOptions(
+            prompt="test",
+            system_prompt="You are an AI agent.",
+            max_turns=200,
+            cwd="/workspace",
+        ),
         model="test-model",
-        max_turns=200,
         timeout_seconds=300,
         traceparent=traceparent,
     )
@@ -265,15 +292,15 @@ async def test_run_agent_query_accepts_traceparent(span_exporter) -> None:
 
 @pytest.mark.asyncio
 async def test_run_agent_query_stamps_inference_correlation(span_exporter) -> None:
-    await run_agent_query(
-        MockProvider(),
-        prompt="test",
-        system_prompt="You are an AI agent.",
-        output_schema=None,
-        context=None,
-        skills_dir="/workspace",
+    await run_observed_query(
+        MockExecutor(),
+        request=ProviderQueryOptions(
+            prompt="test",
+            system_prompt="You are an AI agent.",
+            max_turns=200,
+            cwd="/workspace",
+        ),
         model="test-model",
-        max_turns=200,
         timeout_seconds=300,
         agenticrun_uid="run-uid",
         step="execution",
@@ -294,15 +321,15 @@ async def test_run_agent_query_stamps_inference_correlation(span_exporter) -> No
 
 @pytest.mark.asyncio
 async def test_run_agent_query_does_not_invent_correlation(span_exporter) -> None:
-    await run_agent_query(
-        MockProvider(),
-        prompt="",
-        system_prompt="",
-        output_schema=None,
-        context=None,
-        skills_dir="/workspace",
+    await run_observed_query(
+        MockExecutor(),
+        request=ProviderQueryOptions(
+            prompt="",
+            system_prompt="",
+            max_turns=200,
+            cwd="/workspace",
+        ),
         model="test-model",
-        max_turns=200,
         timeout_seconds=300,
     )
 
@@ -324,21 +351,24 @@ async def test_run_agent_query_does_not_invent_correlation(span_exporter) -> Non
 
 @pytest.mark.asyncio
 async def test_run_agent_query_re_raises_tool_result_safety_failure(span_exporter) -> None:
-    class SafetyFailureProvider(MockProvider):
-        async def query(self, _options: ProviderQueryOptions) -> AsyncIterator[ProviderEvent]:
+    class SafetyFailureProvider(MockExecutor):
+        async def streaming_query(
+            self, *, request: ProviderQueryOptions
+        ) -> AsyncIterator[ProviderEvent]:
+            del request
             raise ToolResultSafetyInspectionFailed()
             yield  # pragma: no cover
 
     with pytest.raises(ToolResultSafetyInspectionFailed):
-        await run_agent_query(
+        await run_observed_query(
             SafetyFailureProvider(),
-            prompt="test",
-            system_prompt="You are an AI agent.",
-            output_schema=None,
-            context=None,
-            skills_dir="/workspace",
+            request=ProviderQueryOptions(
+                prompt="test",
+                system_prompt="You are an AI agent.",
+                max_turns=200,
+                cwd="/workspace",
+            ),
             model="test-model",
-            max_turns=200,
             timeout_seconds=300,
         )
 
@@ -350,21 +380,67 @@ async def test_run_agent_query_re_raises_tool_result_safety_failure(span_exporte
 
 
 @pytest.mark.asyncio
+async def test_audit_failure_closes_stream_in_the_consuming_task(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from lightspeed_agent_core.telemetry.audit import AuditLogger
+
+    consuming_tasks = []
+    cleanup_tasks = []
+
+    class InterruptedExecutor(MockExecutor):
+        async def streaming_query(
+            self, *, request: ProviderQueryOptions
+        ) -> AsyncIterator[ProviderEvent]:
+            del request
+            consuming_tasks.append(asyncio.current_task())
+            try:
+                yield TextDeltaEvent(text="partial")
+                pytest.fail("stream should stop after audit fails")
+            finally:
+                cleanup_tasks.append(asyncio.current_task())
+
+    def fail_audit(self: AuditLogger, event: ProviderEvent) -> None:
+        del self, event
+        raise ValueError("audit failed")
+
+    monkeypatch.setattr(AuditLogger, "process_event", fail_audit)
+    result = await run_observed_query(
+        InterruptedExecutor(),
+        request=ProviderQueryOptions(
+            prompt="test",
+            system_prompt="You are an AI agent.",
+            max_turns=20,
+            cwd="/workspace",
+        ),
+        model="test-model",
+        timeout_seconds=5,
+    )
+
+    assert result.output == {"success": False, "summary": "Agent error: audit failed"}
+    assert len(consuming_tasks) == 1
+    assert cleanup_tasks == consuming_tasks
+
+
+@pytest.mark.asyncio
 async def test_run_agent_query_records_exception_type(span_exporter) -> None:
-    class FailingProvider(MockProvider):
-        async def query(self, _options: ProviderQueryOptions) -> AsyncIterator[ProviderEvent]:
+    class FailingProvider(MockExecutor):
+        async def streaming_query(
+            self, *, request: ProviderQueryOptions
+        ) -> AsyncIterator[ProviderEvent]:
+            del request
             raise ValueError("provider failure")
             yield  # pragma: no cover
 
-    result = await run_agent_query(
+    result = await run_observed_query(
         FailingProvider(),
-        prompt="test",
-        system_prompt="You are an AI agent.",
-        output_schema=None,
-        context=None,
-        skills_dir="/workspace",
+        request=ProviderQueryOptions(
+            prompt="test",
+            system_prompt="You are an AI agent.",
+            max_turns=200,
+            cwd="/workspace",
+        ),
         model="test-model",
-        max_turns=200,
         timeout_seconds=300,
     )
 
@@ -382,22 +458,25 @@ async def test_run_agent_query_timeout_flushes_buffered_reasoning(
 ) -> None:
     """Timeout emits buffered thinking instead of dropping it."""
 
-    class BlockingProvider(MockProvider):
-        async def query(self, _options: ProviderQueryOptions) -> AsyncIterator[ProviderEvent]:
+    class BlockingProvider(MockExecutor):
+        async def streaming_query(
+            self, *, request: ProviderQueryOptions
+        ) -> AsyncIterator[ProviderEvent]:
+            del request
             yield ThinkingDeltaEvent(thinking="BUFFERED_ON_TIMEOUT")
             await asyncio.sleep(30)
             yield ResultEvent(text='{"success":true,"summary":"never"}')  # pragma: no cover
 
     caplog.set_level(logging.INFO, logger="lightspeed_agentic")
-    result = await run_agent_query(
+    result = await run_observed_query(
         BlockingProvider(),
-        prompt="test",
-        system_prompt="You are an AI agent.",
-        output_schema=None,
-        context=None,
-        skills_dir="/workspace",
+        request=ProviderQueryOptions(
+            prompt="test",
+            system_prompt="You are an AI agent.",
+            max_turns=200,
+            cwd="/workspace",
+        ),
         model="test-model",
-        max_turns=200,
         timeout_seconds=1,
     )
 
@@ -411,22 +490,25 @@ async def test_run_agent_query_exception_flushes_buffered_reasoning(
 ) -> None:
     """Provider failure emits buffered thinking instead of dropping it."""
 
-    class FailingProvider(MockProvider):
-        async def query(self, _options: ProviderQueryOptions) -> AsyncIterator[ProviderEvent]:
+    class FailingProvider(MockExecutor):
+        async def streaming_query(
+            self, *, request: ProviderQueryOptions
+        ) -> AsyncIterator[ProviderEvent]:
+            del request
             yield ThinkingDeltaEvent(thinking="BUFFERED_ON_ERROR")
             raise ValueError("provider failure")
             yield  # pragma: no cover
 
     caplog.set_level(logging.INFO, logger="lightspeed_agentic")
-    result = await run_agent_query(
+    result = await run_observed_query(
         FailingProvider(),
-        prompt="test",
-        system_prompt="You are an AI agent.",
-        output_schema=None,
-        context=None,
-        skills_dir="/workspace",
+        request=ProviderQueryOptions(
+            prompt="test",
+            system_prompt="You are an AI agent.",
+            max_turns=200,
+            cwd="/workspace",
+        ),
         model="test-model",
-        max_turns=200,
         timeout_seconds=300,
     )
 
@@ -442,8 +524,11 @@ async def test_run_agent_query_cancellation_closes_spans_without_flush(
     ready = asyncio.Event()
     resume = asyncio.Event()
 
-    class BlockingProvider(MockProvider):
-        async def query(self, _options: ProviderQueryOptions) -> AsyncIterator[ProviderEvent]:
+    class BlockingProvider(MockExecutor):
+        async def streaming_query(
+            self, *, request: ProviderQueryOptions
+        ) -> AsyncIterator[ProviderEvent]:
+            del request
             yield ToolCallEvent(name="lookup", input='{"query":"safe"}', call_id="call-1")
             yield ThinkingDeltaEvent(thinking="UNFLUSHED_REASONING")
             yield TextDeltaEvent(text="UNFLUSHED_TEXT")
@@ -453,15 +538,15 @@ async def test_run_agent_query_cancellation_closes_spans_without_flush(
 
     caplog.set_level(logging.INFO, logger="lightspeed_agentic")
     task = asyncio.create_task(
-        run_agent_query(
+        run_observed_query(
             BlockingProvider(),
-            prompt="test",
-            system_prompt="You are an AI agent.",
-            output_schema=None,
-            context=None,
-            skills_dir="/workspace",
+            request=ProviderQueryOptions(
+                prompt="test",
+                system_prompt="You are an AI agent.",
+                max_turns=200,
+                cwd="/workspace",
+            ),
             model="test-model",
-            max_turns=200,
             timeout_seconds=300,
             audit_enabled=True,
             capture_content=True,
@@ -501,8 +586,11 @@ async def test_run_agent_query_deadline_during_inspection_is_safety_failure() ->
     async def inspect(_name: str, _result_type: str, _content: object, _call_id: str) -> None:
         await blocked.wait()
 
-    class BlockedInspectorProvider(MockProvider):
-        async def query(self, _options: ProviderQueryOptions) -> AsyncIterator[ProviderEvent]:
+    class BlockedInspectorProvider(MockExecutor):
+        async def streaming_query(
+            self, *, request: ProviderQueryOptions
+        ) -> AsyncIterator[ProviderEvent]:
+            del request
             middleware = ToolResultInspectionMiddleware(inspect)
             request = SimpleNamespace(
                 messages=[ToolMessage(content="result", name="execute", tool_call_id="call-1")]
@@ -515,15 +603,15 @@ async def test_run_agent_query_deadline_during_inspection_is_safety_failure() ->
             yield ResultEvent(text='{"success":true}')
 
     with pytest.raises(ToolResultSafetyInspectionFailed):
-        await run_agent_query(
+        await run_observed_query(
             BlockedInspectorProvider(),
-            prompt="test",
-            system_prompt="You are an AI agent.",
-            output_schema=None,
-            context=None,
-            skills_dir="/workspace",
+            request=ProviderQueryOptions(
+                prompt="test",
+                system_prompt="You are an AI agent.",
+                max_turns=200,
+                cwd="/workspace",
+            ),
             model="test-model",
-            max_turns=200,
             timeout_seconds=0.05,
         )
 
@@ -532,21 +620,23 @@ async def test_run_agent_query_deadline_during_inspection_is_safety_failure() ->
 async def test_run_agent_query_timeout(span_exporter) -> None:
     """Wall-clock timeout yields agent failure with a timed-out summary."""
 
-    class SlowProvider(MockProvider):
-        async def query(self, options: ProviderQueryOptions) -> AsyncIterator[ProviderEvent]:
+    class SlowProvider(MockExecutor):
+        async def streaming_query(
+            self, *, request: ProviderQueryOptions
+        ) -> AsyncIterator[ProviderEvent]:
             await asyncio.sleep(2)
-            async for event in super().query(options):
+            async for event in super().streaming_query(request=request):
                 yield event
 
-    result = await run_agent_query(
+    result = await run_observed_query(
         SlowProvider(),
-        prompt="test",
-        system_prompt="You are an AI agent.",
-        output_schema=None,
-        context=None,
-        skills_dir="/workspace",
+        request=ProviderQueryOptions(
+            prompt="test",
+            system_prompt="You are an AI agent.",
+            max_turns=200,
+            cwd="/workspace",
+        ),
         model="test-model",
-        max_turns=200,
         timeout_seconds=0.05,
     )
     assert result.output["success"] is False
@@ -565,9 +655,11 @@ async def test_run_agent_query_timeout_publishes_observed_usage(span_exporter) -
     from langchain_core.messages import AIMessage
     from langchain_core.outputs import ChatGeneration, LLMResult
 
-    class TimedOutAfterCallProvider(MockProvider):
-        async def query(self, options: ProviderQueryOptions) -> AsyncIterator[ProviderEvent]:
-            options.usage.on_llm_end(
+    class TimedOutAfterCallProvider(MockExecutor):
+        async def streaming_query(
+            self, *, request: ProviderQueryOptions
+        ) -> AsyncIterator[ProviderEvent]:
+            request.usage.on_llm_end(
                 LLMResult(
                     generations=[
                         [
@@ -589,15 +681,16 @@ async def test_run_agent_query_timeout_publishes_observed_usage(span_exporter) -
             await asyncio.sleep(30)
             yield ResultEvent(text='{"success":true}')  # pragma: no cover
 
-    result = await run_agent_query(
+    result = await run_observed_query(
         TimedOutAfterCallProvider(),
-        prompt="test",
-        system_prompt="You are an AI agent.",
-        output_schema=None,
-        context=None,
-        skills_dir="/workspace",
+        request=ProviderQueryOptions(
+            prompt="test",
+            system_prompt="You are an AI agent.",
+            max_turns=200,
+            cwd="/workspace",
+            usage=InvocationUsage(route_model="test-model"),
+        ),
         model="test-model",
-        max_turns=200,
         timeout_seconds=0.05,
         audit_enabled=True,
     )
@@ -615,15 +708,15 @@ async def test_run_agent_query_timeout_publishes_observed_usage(span_exporter) -
 @pytest.mark.asyncio
 async def test_run_agent_query_empty_response(span_exporter) -> None:
     """Empty ResultEvent text is preserved and treated as agent failure."""
-    result = await run_agent_query(
-        MockProvider(events=[ResultEvent(text="")]),
-        prompt="test",
-        system_prompt="You are an AI agent.",
-        output_schema=None,
-        context=None,
-        skills_dir="/workspace",
+    result = await run_observed_query(
+        MockExecutor(events=[ResultEvent(text="")]),
+        request=ProviderQueryOptions(
+            prompt="test",
+            system_prompt="You are an AI agent.",
+            max_turns=200,
+            cwd="/workspace",
+        ),
         model="test-model",
-        max_turns=200,
         timeout_seconds=300,
     )
     assert result.output["success"] is False
@@ -644,15 +737,15 @@ async def test_run_agent_query_empty_response(span_exporter) -> None:
 
 @pytest.mark.asyncio
 async def test_run_agent_query_absent_result_event_omits_output(span_exporter) -> None:
-    result = await run_agent_query(
-        MockProvider(events=[TextDeltaEvent(text="partial but not terminal")]),
-        prompt="test",
-        system_prompt="You are an AI agent.",
-        output_schema=None,
-        context=None,
-        skills_dir="/workspace",
+    result = await run_observed_query(
+        MockExecutor(events=[TextDeltaEvent(text="partial but not terminal")]),
+        request=ProviderQueryOptions(
+            prompt="test",
+            system_prompt="You are an AI agent.",
+            max_turns=200,
+            cwd="/workspace",
+        ),
         model="test-model",
-        max_turns=200,
         timeout_seconds=300,
     )
 
@@ -678,15 +771,15 @@ async def test_run_agent_query_absent_result_event_omits_output(span_exporter) -
 async def test_run_agent_query_domain_outcomes_do_not_mark_trace_error(
     span_exporter, response: str, expected_success: bool | int | None
 ) -> None:
-    result = await run_agent_query(
-        MockProvider(events=[ResultEvent(text=response)]),
-        prompt="test",
-        system_prompt="You are an AI agent.",
-        output_schema=None,
-        context=None,
-        skills_dir="/workspace",
+    result = await run_observed_query(
+        MockExecutor(events=[ResultEvent(text=response)]),
+        request=ProviderQueryOptions(
+            prompt="test",
+            system_prompt="You are an AI agent.",
+            max_turns=200,
+            cwd="/workspace",
+        ),
         model="test-model",
-        max_turns=200,
         timeout_seconds=300,
     )
 
@@ -703,15 +796,15 @@ async def test_run_agent_query_domain_outcomes_do_not_mark_trace_error(
 @pytest.mark.asyncio
 async def test_run_agent_query_text_response() -> None:
     """Plain-text ResultEvent becomes summary when no JSON schema is required."""
-    result = await run_agent_query(
-        MockProvider(events=[ResultEvent(text="plain text answer")]),
-        prompt="test",
-        system_prompt="You are an AI agent.",
-        output_schema=None,
-        context=None,
-        skills_dir="/workspace",
+    result = await run_observed_query(
+        MockExecutor(events=[ResultEvent(text="plain text answer")]),
+        request=ProviderQueryOptions(
+            prompt="test",
+            system_prompt="You are an AI agent.",
+            max_turns=200,
+            cwd="/workspace",
+        ),
         model="test-model",
-        max_turns=200,
         timeout_seconds=300,
     )
     assert result.output["success"] is True
@@ -721,15 +814,15 @@ async def test_run_agent_query_text_response() -> None:
 @pytest.mark.asyncio
 async def test_run_agent_query_audit_enabled() -> None:
     """audit_enabled=True runs the audit path without changing agent outcome."""
-    result = await run_agent_query(
-        MockProvider(),
-        prompt="test",
-        system_prompt="You are an AI agent.",
-        output_schema=None,
-        context=None,
-        skills_dir="/workspace",
+    result = await run_observed_query(
+        MockExecutor(),
+        request=ProviderQueryOptions(
+            prompt="test",
+            system_prompt="You are an AI agent.",
+            max_turns=200,
+            cwd="/workspace",
+        ),
         model="test-model",
-        max_turns=200,
         timeout_seconds=300,
         audit_enabled=True,
     )
@@ -741,27 +834,22 @@ async def test_deepagents_logs_redact_tool_payloads_but_audit_keeps_passed_conte
     span_exporter,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    class DeepAgentsProvider(MockProvider):
-        @property
-        def name(self) -> str:
-            return "deepagents"
-
     caplog.set_level(logging.INFO, logger="lightspeed_agentic")
-    result = await run_agent_query(
-        DeepAgentsProvider(
+    result = await run_observed_query(
+        MockExecutor(
             events=[
                 ToolCallEvent(name="execute", input="SECRET-TOOL-ARGUMENT", call_id="tool-1"),
                 ToolResultEvent(output="COMPLETE-PASSED-TOOL-RESULT", call_id="tool-1"),
                 ResultEvent(text='{"success":true,"summary":"done"}'),
             ]
         ),
-        prompt="test",
-        system_prompt="You are an AI agent.",
-        output_schema=None,
-        context=None,
-        skills_dir="/workspace",
+        request=ProviderQueryOptions(
+            prompt="test",
+            system_prompt="You are an AI agent.",
+            max_turns=200,
+            cwd="/workspace",
+        ),
         model="test-model",
-        max_turns=200,
         timeout_seconds=300,
         audit_enabled=True,
         capture_content=True,
@@ -793,15 +881,15 @@ async def test_run_agent_query_audit_with_tool_events() -> None:
             output_tokens=5,
         ),
     ]
-    result = await run_agent_query(
-        MockProvider(events=events),
-        prompt="test",
-        system_prompt="You are an AI agent.",
-        output_schema=None,
-        context=None,
-        skills_dir="/workspace",
+    result = await run_observed_query(
+        MockExecutor(events=events),
+        request=ProviderQueryOptions(
+            prompt="test",
+            system_prompt="You are an AI agent.",
+            max_turns=200,
+            cwd="/workspace",
+        ),
         model="test-model",
-        max_turns=200,
         timeout_seconds=300,
         audit_enabled=True,
     )
@@ -989,31 +1077,9 @@ def test_format_context_previous_attempts_missing_attempt() -> None:
 
 
 @pytest.mark.asyncio
-async def test_run_agent_query_invalid_context_returns_agent_failure() -> None:
-    """Invalid context formatting returns agent failure instead of raising."""
-    provider = MockProvider(events=[ResultEvent(text='{"success":true,"summary":"ok"}')])
-
-    result = await run_agent_query(
-        provider,
-        prompt="run",
-        system_prompt="sys",
-        output_schema=None,
-        context={"approvedOption": {"title": "only title"}},
-        skills_dir="/workspace",
-        model="test-model",
-        max_turns=200,
-        timeout_seconds=300,
-    )
-
-    assert result.output["success"] is False
-    assert "Invalid context:" in result.output["summary"]
-    assert "approvedOption.diagnosis" in result.output["summary"]
-
-
-@pytest.mark.asyncio
 async def test_run_agent_query_returns_token_counts() -> None:
     """Token counts from ResultEvent are included in the returned dict (OLS-3994)."""
-    provider = MockProvider(
+    provider = MockExecutor(
         events=[
             ResultEvent(
                 text='{"success": true, "summary": "ok"}',
@@ -1022,15 +1088,15 @@ async def test_run_agent_query_returns_token_counts() -> None:
             )
         ]
     )
-    result = await run_agent_query(
+    result = await run_observed_query(
         provider,
-        prompt="test",
-        system_prompt="sys",
-        output_schema=None,
-        context=None,
-        skills_dir="/workspace",
+        request=ProviderQueryOptions(
+            prompt="test",
+            system_prompt="sys",
+            max_turns=200,
+            cwd="/workspace",
+        ),
         model="test-model",
-        max_turns=200,
         timeout_seconds=300,
     )
     assert result.input_tokens == 500
@@ -1041,20 +1107,23 @@ async def test_run_agent_query_returns_token_counts() -> None:
 async def test_run_agent_query_token_counts_unset_on_timeout() -> None:
     """Counters stay unset when the agent times out without reporting usage."""
 
-    class SlowProvider(MockProvider):
-        async def query(self, _options: ProviderQueryOptions) -> AsyncIterator[ProviderEvent]:
+    class SlowProvider(MockExecutor):
+        async def streaming_query(
+            self, *, request: ProviderQueryOptions
+        ) -> AsyncIterator[ProviderEvent]:
+            del request
             await asyncio.sleep(10)
             yield ResultEvent(text="late")
 
-    result = await run_agent_query(
+    result = await run_observed_query(
         SlowProvider(),
-        prompt="test",
-        system_prompt="sys",
-        output_schema=None,
-        context=None,
-        skills_dir="/workspace",
+        request=ProviderQueryOptions(
+            prompt="test",
+            system_prompt="sys",
+            max_turns=200,
+            cwd="/workspace",
+        ),
         model="test-model",
-        max_turns=200,
         timeout_seconds=1,
     )
     assert result.input_tokens is None
@@ -1065,18 +1134,18 @@ async def test_run_agent_query_token_counts_unset_on_timeout() -> None:
 @pytest.mark.asyncio
 async def test_run_agent_query_token_counts_on_text_response() -> None:
     """Token counts present on plain text (non-JSON) responses (OLS-3994)."""
-    provider = MockProvider(
+    provider = MockExecutor(
         events=[ResultEvent(text="plain text", input_tokens=10, output_tokens=5)]
     )
-    result = await run_agent_query(
+    result = await run_observed_query(
         provider,
-        prompt="test",
-        system_prompt="sys",
-        output_schema=None,
-        context=None,
-        skills_dir="/workspace",
+        request=ProviderQueryOptions(
+            prompt="test",
+            system_prompt="sys",
+            max_turns=200,
+            cwd="/workspace",
+        ),
         model="test-model",
-        max_turns=200,
         timeout_seconds=300,
     )
     assert result.input_tokens == 10
@@ -1128,15 +1197,15 @@ async def test_run_agent_query_copies_extended_usage_from_terminal_event() -> No
         response_model="served-model",
     )
 
-    result = await run_agent_query(
-        MockProvider(events=[provided]),
-        prompt="test",
-        system_prompt="You are an AI agent.",
-        output_schema=None,
-        context=None,
-        skills_dir="/workspace",
+    result = await run_observed_query(
+        MockExecutor(events=[provided]),
+        request=ProviderQueryOptions(
+            prompt="test",
+            system_prompt="You are an AI agent.",
+            max_turns=200,
+            cwd="/workspace",
+        ),
         model="test-model",
-        max_turns=200,
         timeout_seconds=300,
     )
 
@@ -1151,15 +1220,15 @@ async def test_run_agent_query_copies_extended_usage_from_terminal_event() -> No
 @pytest.mark.asyncio
 async def test_run_agent_query_preserves_absent_usage() -> None:
     """A provider that reports nothing leaves every counter unset, not zero."""
-    result = await run_agent_query(
-        MockProvider(events=[ResultEvent(text='{"success": true, "summary": "done"}')]),
-        prompt="test",
-        system_prompt="You are an AI agent.",
-        output_schema=None,
-        context=None,
-        skills_dir="/workspace",
+    result = await run_observed_query(
+        MockExecutor(events=[ResultEvent(text='{"success": true, "summary": "done"}')]),
+        request=ProviderQueryOptions(
+            prompt="test",
+            system_prompt="You are an AI agent.",
+            max_turns=200,
+            cwd="/workspace",
+        ),
         model="test-model",
-        max_turns=200,
         timeout_seconds=300,
     )
 
@@ -1186,21 +1255,24 @@ async def test_run_agent_query_failure_publishes_observed_usage(
 ) -> None:
     """A provider that reports usage before failing keeps those totals."""
 
-    class ObservedUsageThenFailureProvider(MockProvider):
-        async def query(self, options: ProviderQueryOptions) -> AsyncIterator[ProviderEvent]:
-            options.usage.on_llm_end(_observed_usage_result())
+    class ObservedUsageThenFailureProvider(MockExecutor):
+        async def streaming_query(
+            self, *, request: ProviderQueryOptions
+        ) -> AsyncIterator[ProviderEvent]:
+            request.usage.on_llm_end(_observed_usage_result())
             raise error
             yield  # pragma: no cover
 
-    result = await run_agent_query(
+    result = await run_observed_query(
         ObservedUsageThenFailureProvider(),
-        prompt="test",
-        system_prompt="You are an AI agent.",
-        output_schema=None,
-        context=None,
-        skills_dir="/workspace",
+        request=ProviderQueryOptions(
+            prompt="test",
+            system_prompt="You are an AI agent.",
+            max_turns=200,
+            cwd="/workspace",
+            usage=InvocationUsage(route_model="test-model"),
+        ),
         model="test-model",
-        max_turns=200,
         timeout_seconds=300,
         audit_enabled=True,
     )
@@ -1227,20 +1299,23 @@ async def test_run_agent_query_failure_publishes_observed_usage(
 async def test_run_agent_query_failure_without_usage_publishes_no_counters() -> None:
     """A failure that reported nothing publishes no counters at all."""
 
-    class FailureWithoutUsageProvider(MockProvider):
-        async def query(self, _options: ProviderQueryOptions) -> AsyncIterator[ProviderEvent]:
+    class FailureWithoutUsageProvider(MockExecutor):
+        async def streaming_query(
+            self, *, request: ProviderQueryOptions
+        ) -> AsyncIterator[ProviderEvent]:
+            del request
             raise RuntimeError("provider failure")
             yield  # pragma: no cover
 
-    result = await run_agent_query(
+    result = await run_observed_query(
         FailureWithoutUsageProvider(),
-        prompt="test",
-        system_prompt="You are an AI agent.",
-        output_schema=None,
-        context=None,
-        skills_dir="/workspace",
+        request=ProviderQueryOptions(
+            prompt="test",
+            system_prompt="You are an AI agent.",
+            max_turns=200,
+            cwd="/workspace",
+        ),
         model="test-model",
-        max_turns=200,
         timeout_seconds=300,
     )
 
@@ -1257,20 +1332,23 @@ async def test_run_agent_query_omits_unreported_usage_from_the_span(
 ) -> None:
     """The invocation span carries usage attributes only for reported counters."""
 
-    class FailureWithoutUsageProvider(MockProvider):
-        async def query(self, _options: ProviderQueryOptions) -> AsyncIterator[ProviderEvent]:
+    class FailureWithoutUsageProvider(MockExecutor):
+        async def streaming_query(
+            self, *, request: ProviderQueryOptions
+        ) -> AsyncIterator[ProviderEvent]:
+            del request
             raise RuntimeError("provider failure")
             yield  # pragma: no cover
 
-    await run_agent_query(
+    await run_observed_query(
         FailureWithoutUsageProvider(),
-        prompt="test",
-        system_prompt="You are an AI agent.",
-        output_schema=None,
-        context=None,
-        skills_dir="/workspace",
+        request=ProviderQueryOptions(
+            prompt="test",
+            system_prompt="You are an AI agent.",
+            max_turns=200,
+            cwd="/workspace",
+        ),
         model="test-model",
-        max_turns=200,
         timeout_seconds=300,
         audit_enabled=True,
     )
