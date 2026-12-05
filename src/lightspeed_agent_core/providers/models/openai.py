@@ -70,9 +70,27 @@ def native_openai_structured_output_schema(schema: dict[str, Any]) -> dict[str, 
     }
 
 
+def _strip_grammar_unsupported_keywords(schema: Any) -> Any:
+    """Drop regex patterns: vLLM grammar backends (xgrammar) cannot compile them
+    and resolve the request to a different backend, which conflicts with the
+    engine's initialized one (OLS-5065). Local validation still enforces the
+    original schema, so the constraint is checked after the response."""
+    if isinstance(schema, dict):
+        return {
+            k: _strip_grammar_unsupported_keywords(v) for k, v in schema.items() if k != "pattern"
+        }
+    if isinstance(schema, list):
+        return [_strip_grammar_unsupported_keywords(item) for item in schema]
+    return schema
+
+
 def openai_compatible_structured_output_schema(schema: dict[str, Any]) -> dict[str, Any]:
-    """Wrap an unchanged schema for compatible Chat Completions shaping."""
-    return {"name": "structured_output", "schema": schema, "strict": False}
+    """Wrap a grammar-compatible schema for Chat Completions shaping."""
+    return {
+        "name": "structured_output",
+        "schema": _strip_grammar_unsupported_keywords(schema),
+        "strict": False,
+    }
 
 
 def bind_openai_compatible_output(
