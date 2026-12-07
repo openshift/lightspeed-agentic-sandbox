@@ -104,6 +104,7 @@ def resolve_model_route(
                     from lightspeed_agent_core.providers.models.openai import (
                         bind_openai_compatible_output,
                         create_native_openai_model,
+                        create_openai_compatible_classifier_client,
                         create_openai_compatible_model,
                         native_openai_structured_output_schema,
                         openai_compatible_structured_output_schema,
@@ -132,6 +133,9 @@ def resolve_model_route(
                             else openai_compatible_structured_output_schema
                         ),
                         bind_structured_output=None if is_native else bind_openai_compatible_output,
+                        create_classifier_client=(
+                            None if is_native else create_openai_compatible_classifier_client
+                        ),
                     )
         case "google":
             from lightspeed_agent_core.providers.models.gemini import create_vertex_gemini_model

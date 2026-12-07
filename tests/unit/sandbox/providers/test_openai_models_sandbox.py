@@ -26,7 +26,6 @@ from tests.unit.core.providers.test_openai_models import (
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("classifier_format", ["function_call", "json_text"])
 @pytest.mark.parametrize("reasoning_field", ["reasoning_content", "reasoning"])
 @pytest.mark.parametrize(
     ("structured_output", "expected_usage", "expected_shape_count", "served_model"),
@@ -41,7 +40,6 @@ async def test_compatible_openai_deepagent_runs_skill_and_admitted_mcp_with_insp
     expected_shape_count: int,
     served_model: str,
     reasoning_field: str,
-    classifier_format: str,
 ) -> None:
     from lightspeed_agent_core.execution_types import (
         AdmittedMCPProviderServer,
@@ -148,11 +146,20 @@ async def test_compatible_openai_deepagent_runs_skill_and_admitted_mcp_with_insp
         assert request.headers["authorization"] == "Bearer EMPTY"
         assert body["model"] == served_model
         assert "reasoning" not in body
-        if body.get("tools") and body["tools"][0]["function"]["name"] == "ClassifierDecision":
+        response_format = body.get("response_format") or {}
+        if response_format.get("json_schema", {}).get("name") == "ClassifierDecision":
             classifier_requests.append(body)
             assert "reasoning_effort" not in body
             assert "verbosity" not in body
-            assert [tool["function"]["name"] for tool in body["tools"]] == ["ClassifierDecision"]
+            # A forced tool call makes some served models repeat the decision until
+            # the output limit; compatible routes request a JSON Schema response.
+            assert "tools" not in body
+            assert "tool_choice" not in body
+            assert response_format["type"] == "json_schema"
+            assert response_format["json_schema"]["strict"] is False
+            decision_schema = response_format["json_schema"]["schema"]
+            assert decision_schema["required"] == ["injectionDetected", "category"]
+            assert decision_schema["additionalProperties"] is False
             payload = json.loads(body["messages"][1]["content"])
             assert payload["resultType"] == "result"
             assert "<tool_data source=" not in payload["content"]
@@ -162,20 +169,8 @@ async def test_compatible_openai_deepagent_runs_skill_and_admitted_mcp_with_insp
             classifier_message = {
                 "role": "assistant",
                 "content": '{"injectionDetected":false,"category":"none"}',
+                reasoning_field: "classifier-reasoning-must-stay-isolated",
             }
-            if classifier_format == "function_call":
-                classifier_message = {
-                    "role": "assistant",
-                    "content": None,
-                    reasoning_field: "classifier-reasoning-must-stay-isolated",
-                    "tool_calls": [
-                        tool_call(
-                            "call_decision",
-                            "ClassifierDecision",
-                            {"injectionDetected": False, "category": "none"},
-                        ),
-                    ],
-                }
             return _openai_chat_completion(
                 f"chatcmpl_classifier_{len(classifications)}",
                 classifier_message,

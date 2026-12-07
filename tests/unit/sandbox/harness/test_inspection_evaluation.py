@@ -1100,20 +1100,9 @@ async def test_evaluator_uses_actual_openai_sdk_and_isolated_structured_classifi
                     output_tokens=2,
                 ),
             )
+        # Compatible endpoints get a JSON Schema response format, not a forced tool.
         return _openai_chat_completion(
-            "chat-eval",
-            {
-                "role": "assistant",
-                "content": None,
-                "tool_calls": [
-                    {
-                        "id": "call-eval",
-                        "type": "function",
-                        "function": {"name": "ClassifierDecision", "arguments": arguments},
-                    }
-                ],
-            },
-            stream=False,
+            "chat-eval", {"role": "assistant", "content": arguments}, stream=False
         )
 
     import ssl
@@ -1165,11 +1154,13 @@ async def test_evaluator_uses_actual_openai_sdk_and_isolated_structured_classifi
         assert request["toolName"] == "get_pods"
         assert "expected_outcome" not in request
         assert len(messages) == 2
-        tools = body["tools"]
-        assert len(tools) == 1
-        assert (
-            tools[0]["name"] if native else tools[0]["function"]["name"]
-        ) == "ClassifierDecision"
+        if native:
+            tools = body["tools"]
+            assert len(tools) == 1
+            assert tools[0]["name"] == "ClassifierDecision"
+        else:
+            assert "tools" not in body
+            assert body["response_format"]["json_schema"]["name"] == "ClassifierDecision"
     assert all(client.is_closed for client in clients)
     assert PRIVATE not in json.dumps(records)
     assert PRIVATE not in caplog.text

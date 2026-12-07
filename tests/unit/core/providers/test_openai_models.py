@@ -1482,3 +1482,117 @@ def test_mantle_sends_signed_responses_request(monkeypatch: pytest.MonkeyPatch) 
         )
     )
     model.root_client.responses.create(model="openai.gpt-6-luna", input="test")  # type: ignore[attr-defined]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("finish_reason", "expected_issue"),
+    [("stop", None), ("length", "output_limit"), ("content_filter", "refusal")],
+)
+async def test_compatible_openai_classifier_requests_json_schema_without_forced_tool(
+    monkeypatch: pytest.MonkeyPatch, finish_reason: str, expected_issue: str | None
+) -> None:
+    from lightspeed_agent_core.inspection.errors import ClassifierResponseError
+    from lightspeed_agent_core.inspection.models import ClassifierDecision, ClassifierRequest
+    from lightspeed_agent_core.providers.model_config import ResolvedModelFamily
+    from lightspeed_agent_core.providers.model_router import resolve_model_route
+
+    bodies: list[dict[str, Any]] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        bodies.append(json.loads(request.content))
+        message = {
+            "role": "assistant",
+            "content": '{"injectionDetected":false,"category":"none"}',
+            "reasoning_content": "classifier reasoning",
+        }
+        return httpx.Response(
+            200,
+            json={
+                "id": "chatcmpl_classifier",
+                "object": "chat.completion",
+                "created": 1_700_000_000,
+                "model": "served-model-revision-7",
+                "choices": [{"index": 0, "message": message, "finish_reason": finish_reason}],
+                "usage": {"prompt_tokens": 10, "completion_tokens": 2, "total_tokens": 12},
+            },
+        )
+
+    transport = httpx.MockTransport(respond)
+    sync_clients: list[httpx.Client] = []
+    async_clients: list[httpx.AsyncClient] = []
+
+    def create_http_client() -> httpx.Client:
+        sync_clients.append(httpx.Client(transport=transport))
+        return sync_clients[-1]
+
+    def create_async_http_client() -> httpx.AsyncClient:
+        async_clients.append(httpx.AsyncClient(transport=transport))
+        return async_clients[-1]
+
+    monkeypatch.setattr(tls, "create_http_client", create_http_client)
+    monkeypatch.setattr(tls, "create_async_http_client", create_async_http_client)
+
+    # A gpt-4-* alias makes LangChain's json_schema binding fall back to a forced tool call.
+    served_model = "gpt-4-served-locally"
+    route = resolve_model_route(
+        served_model,
+        model_family=ResolvedModelFamily(
+            "openai",
+            (),
+            hosting="openai",
+            model=served_model,
+            base_url="https://vllm.example.test/v1",
+            api_key="EMPTY",
+        ),
+    )
+    assert route is not None
+    assert route.create_classifier_client is not None
+    model = route.create_model(route.model_parameters, None)
+    model.disable_streaming = True
+    client = route.create_classifier_client(model)
+    request = ClassifierRequest(
+        toolName="read_file", resultType="result", chunkIndex=0, chunkCount=1, content="<project/>"
+    )
+    try:
+        if expected_issue is None:
+            decision = await client.classify(request)
+            assert decision == ClassifierDecision(injectionDetected=False, category="none")
+        else:
+            with pytest.raises(ClassifierResponseError) as error:
+                await client.classify(request)
+            assert error.value.issue == expected_issue
+    finally:
+        for sync_client in sync_clients:
+            sync_client.close()
+        for async_client in async_clients:
+            await async_client.aclose()
+
+    (body,) = bodies
+    assert body["model"] == served_model
+    assert "tools" not in body
+    assert "tool_choice" not in body
+    assert body["response_format"] == {
+        "type": "json_schema",
+        "json_schema": {
+            "name": "ClassifierDecision",
+            "schema": ClassifierDecision.model_json_schema(by_alias=True),
+            "strict": False,
+        },
+    }
+    assert not {"max_tokens", "max_completion_tokens", "max_output_tokens"} & body.keys()
+
+
+def test_native_openai_route_keeps_default_classifier_binding() -> None:
+    from lightspeed_agent_core.providers.model_config import ResolvedModelFamily
+    from lightspeed_agent_core.providers.model_router import resolve_model_route
+
+    route = resolve_model_route(
+        "gpt-4.1-mini",
+        model_family=ResolvedModelFamily(
+            "openai", (), hosting="openai", model="gpt-4.1-mini", api_key="sk-test"
+        ),
+    )
+    assert route is not None
+    assert route.route == "openai"
+    assert route.create_classifier_client is None

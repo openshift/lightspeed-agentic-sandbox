@@ -325,6 +325,47 @@ def create_azure_model(
     return model
 
 
+def create_openai_compatible_classifier_client(model: BaseChatModel) -> ClassifierClient:
+    """Request the decision as a JSON Schema response instead of a forced tool call.
+
+    Some served models repeat a forced tool call's arguments until the output limit.
+    Binding response_format directly also avoids native model-name heuristics.
+    """
+    from openai import ContentFilterFinishReasonError, LengthFinishReasonError
+
+    from lightspeed_agent_core.inspection.client import LangChainClassifierClient
+    from lightspeed_agent_core.inspection.errors import ClassifierResponseError
+    from lightspeed_agent_core.inspection.models import ClassifierDecision, ClassifierRequest
+
+    class CompatibleClassifierClient(LangChainClassifierClient):
+        async def classify(
+            self,
+            request: ClassifierRequest,
+            *,
+            deadline: float | None = None,
+        ) -> ClassifierDecision:
+            # The SDK's parse path raises before LangChain returns the raw reply.
+            # Keep the fixed response-issue codes; the errors carry the payload.
+            try:
+                return await super().classify(request, deadline=deadline)
+            except LengthFinishReasonError:
+                raise ClassifierResponseError("output_limit") from None
+            except ContentFilterFinishReasonError:
+                raise ClassifierResponseError("refusal") from None
+
+    return CompatibleClassifierClient(
+        model,
+        response_format={
+            "type": "json_schema",
+            "json_schema": {
+                "name": "ClassifierDecision",
+                "schema": ClassifierDecision.model_json_schema(by_alias=True),
+                "strict": False,
+            },
+        },
+    )
+
+
 def create_azure_classifier_client(model: BaseChatModel) -> ClassifierClient:
     """Treat an explicit Azure input-filter block as an unsafe tool-result decision."""
     from openai import BadRequestError
