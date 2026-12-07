@@ -11,6 +11,8 @@ from typing import TYPE_CHECKING, Any, Literal
 if TYPE_CHECKING:
     from lightspeed_agent_core.providers.token_usage import InvocationUsage
 
+ExecutionMode = Literal["batch", "chat"]
+
 MAX_TOOL_RETURN_CHARS = 32_000
 
 

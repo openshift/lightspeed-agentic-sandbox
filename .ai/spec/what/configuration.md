@@ -73,7 +73,7 @@ Anthropic routes and the Vertex/Google Gemini route use the shared DeepAgents ha
 
 7. **Skills directory.** `LIGHTSPEED_SKILLS_DIR` sets the filesystem root for skills and provider `cwd`. Default when unset is the container default path under `/app`.
 
-8. **[PLANNED: OLS-3743] Agent timeout.** `LIGHTSPEED_AGENT_TIMEOUT_SECONDS` is required and sets the wall-clock budget for the complete `run_agent_query()` invocation. It MUST be a positive integer. Missing, zero, negative, or malformed values fail sandbox startup; the sandbox has no independent default. `LIGHTSPEED_TIMEOUT_MS` is removed without an alias. See `run-api.md` rule 9.
+8. **[PLANNED: OLS-3743] Agent timeout.** `LIGHTSPEED_AGENT_TIMEOUT_SECONDS` is required and sets the wall-clock budget for the complete `AgentExecutor.batch_query()` invocation. It MUST be a positive integer. Missing, zero, negative, or malformed values fail sandbox startup; the sandbox has no independent default. `LIGHTSPEED_TIMEOUT_MS` is removed without an alias. See `run-api.md` rule 9.
 
 9. **Provider credentials.** Direct Anthropic and Bedrock routes resolve credential values from environment variables and/or mounted files into provider-specific typed sources; Vertex routes carry the mounted credential-file path and load it during model construction. Native/custom OpenAI captures `OPENAI_API_KEY` from the environment into typed configuration and passes it explicitly to its model constructor. These migrated routes do not rely on the SDK credential environment variables being set by sandbox configuration mapping. Azure uses its resolved typed API-key or Entra source for construction and readiness; it does not require a resolved file key to be copied into the environment. [PLANNED: OLS-3052] Watsonx resolves the operator Secret's `apitoken` into a typed IBM Cloud API-key source and passes it explicitly to model construction. Credential sources MUST remain hidden from configuration representations.
 
@@ -260,7 +260,7 @@ OPENAI_API_KEY: <token-or-placeholder>
 - [test_deepagents.py](../../../tests/test_deepagents.py), [test_openai_models.py](../../../tests/test_openai_models.py), and [test_azure_deepagents.py](../../../tests/test_azure_deepagents.py) verify admitted-name filtering and fail-closed provider materialization.
 - [test_mcp.py](../../../tests/test_mcp.py) verifies filtered-tool and removed-server logs include server/tool names, authentication classification, and safe reason codes without exception details, descriptions, credentials, or RBAC payloads.
 - Live batch: [mcp.feature](../../../tests/e2e/features/mcp.feature) (`LIGHTSPEED_MCP_SERVERS`), [reasoning_config.feature](../../../tests/e2e/features/reasoning_config.feature) (`LIGHTSPEED_REASONING_CONFIG`)
-- [PLANNED: OLS-3743] Unit tests cover required timeout/max-turn parsing, invalid values, and propagation into `run_agent_query()`.
+- [PLANNED: OLS-3743] Unit tests cover required timeout/max-turn parsing, invalid values, and propagation into the batch deadline and `ProviderQueryOptions.max_turns`.
 
 ## Planned Changes
 

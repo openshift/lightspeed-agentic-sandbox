@@ -399,7 +399,7 @@ async def test_azure_route_runs_native_skill_shell_mcp_inspection_and_shaping(
         return reply(body, "answer", "azure-shell-sentinel and azure-mcp-sentinel")
 
     azure_http.model_handler = respond
-    provider = DeepAgentsProvider(route, filesystem=TEST_FILESYSTEM)
+    provider = DeepAgentsProvider(model_route=route, mode="batch", filesystem=TEST_FILESYSTEM)
     events: list[Any] = []
     options = ProviderQueryOptions(
         prompt="Use the Azure workflow skill and report both sentinels.",
@@ -733,7 +733,7 @@ async def test_older_azure_api_rejects_schema_before_model_or_tool_execution(
         )
 
     azure_http.model_handler = respond
-    provider = DeepAgentsProvider(route, filesystem=TEST_FILESYSTEM)
+    provider = DeepAgentsProvider(model_route=route, mode="batch", filesystem=TEST_FILESYSTEM)
     options = ProviderQueryOptions(
         prompt="Write the sentinel and finish.",
         system_prompt="Follow the request.",
@@ -810,7 +810,7 @@ async def test_routed_azure_failures_close_initialized_clients(
 
         azure_http.model_handler = wait_for_cancellation
         expected = asyncio.CancelledError
-    provider = DeepAgentsProvider(route, filesystem=TEST_FILESYSTEM)
+    provider = DeepAgentsProvider(model_route=route, mode="batch", filesystem=TEST_FILESYSTEM)
 
     async def consume() -> None:
         async for _ in provider.query(

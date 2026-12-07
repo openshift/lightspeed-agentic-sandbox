@@ -119,7 +119,7 @@ make format                            # ruff format + autofix
 ```text
 src/lightspeed_agentic/
 ├── batch.py              # Batch entrypoint: read /input, run agent, publish Result CR
-├── run_agent.py          # run_agent_query(), format_context_prefix()
+├── execution/run_agent.py # observe_batch(), format_context_prefix()
 ├── config.py             # resolve_model_family(); SDK env/credential mapping; reasoning parse
 ├── readiness.py          # R1 credential checks; run_readiness_checks() at batch startup
 ├── mcp.py                # parse_mcp_servers(); header resolution
@@ -175,7 +175,7 @@ for the route, artifact storage, and execution limits.
   See configuration rule 3a for endpoint precedence and HTTPS validation.
 - `types.py` event objects are frozen dataclasses. New event types should follow
   the same pattern and stay simple to serialize/log.
-- Providers yield async event streams; `run_agent_query()` consumes async
+- Providers yield async event streams; `AgentExecutor.batch_query()` consumes async
   iterators and waits for the final result event.
 - Preserve the "thin adapter" shape when touching provider files: map SDK
   events into `ProviderEvent`, do not re-implement SDK behavior locally unless a

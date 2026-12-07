@@ -443,7 +443,8 @@ def test_azure_auth_evidence_matches_real_batch_startup_logging(
     else:
         env["AZURE_OPENAI_API_KEY"] = PRIVATE_PAYLOAD
 
-    async def query(_provider: Any, _options: Any):
+    async def streaming_query(_executor: Any, *, request: Any):
+        del request
         # An auth-looking line from model/tool execution must not count as startup.
         config.logger.info(
             "Azure credential resolution: "
@@ -474,7 +475,7 @@ def test_azure_auth_evidence_matches_real_batch_startup_logging(
             "write_termination_log",
             partial(batch.write_termination_log, path=str(tmp_path / "termination-log")),
         )
-        startup.setattr(batch.DeepAgentsProvider, "query", query)
+        startup.setattr(batch.AgentExecutor, "streaming_query", streaming_query)
         startup.setattr(batch, "publish_agent_result", publish)
         try:
             with redirect_stderr(output):

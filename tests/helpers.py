@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from collections.abc import Callable, Iterator
@@ -20,11 +21,19 @@ from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
     ExportTraceServiceResponse,
 )
 
+from lightspeed_agent_core.execution_types import ProviderQueryOptions
+from lightspeed_agent_core.executor import AgentExecutor
+from lightspeed_agent_core.inspection.errors import ToolResultSafetyInspectionFailed
 from lightspeed_agent_core.providers.deepagents import DeepAgentsFilesystemPolicy
 from lightspeed_agent_core.providers.model_router import (
     ModelCreator,
     ModelParameters,
     ResolvedModelRoute,
+)
+from lightspeed_agent_core.providers.token_usage import InvocationUsage
+from lightspeed_agentic.execution.run_agent import (
+    AgentResult,
+    observe_batch,
 )
 
 # Workflow budgets include SDK middleware graph steps, not just model calls.
@@ -195,19 +204,20 @@ async def run_traced_query(
     schema: dict[str, Any] | None = None,
     model: str = "requested-model",
 ) -> Any:
-    from lightspeed_agentic.execution.run_agent import run_agent_query
 
-    return await run_agent_query(
+    return await run_observed_query(
         provider,
-        prompt="Inspect the available evidence and report it.",
-        system_prompt="Report only observed evidence.",
-        output_schema=schema,
-        context=None,
-        skills_dir=str(cwd),
+        request=ProviderQueryOptions(
+            prompt="Inspect the available evidence and report it.",
+            system_prompt="Report only observed evidence.",
+            max_turns=TEST_WORKFLOW_MAX_TURNS,
+            cwd=str(cwd),
+            output_schema=schema,
+            tool_output_inspection_enabled=False,
+            usage=InvocationUsage(route_model=model),
+        ),
         model=model,
-        max_turns=TEST_WORKFLOW_MAX_TURNS,
         timeout_seconds=10,
-        tool_output_inspection_enabled=False,
         audit_enabled=False,
         capture_content=False,
         agenticrun_uid="wire-run",
@@ -227,3 +237,38 @@ def invocation(spans: list[Any]) -> Any:
         if span is not root:
             assert span.parent_span_id == root.span_id
     return root
+
+
+async def run_observed_query(
+    executor: AgentExecutor,
+    *,
+    request: ProviderQueryOptions,
+    model: str,
+    timeout_seconds: int,
+    audit_enabled: bool = False,
+    capture_content: bool = False,
+    agenticrun_uid: str = "",
+    traceparent: str | None = None,
+    step: str = "",
+) -> AgentResult:
+    """Drive the telemetry observer with a prepared request, without batch startup."""
+    with observe_batch(
+        request=request,
+        model=model,
+        timeout_seconds=timeout_seconds,
+        captures_native_tool_spans=executor.captures_native_tool_spans,
+        audit_enabled=audit_enabled,
+        capture_content=capture_content,
+        agenticrun_uid=agenticrun_uid,
+        traceparent=traceparent,
+        step=step,
+    ) as (on_event, finish):
+        try:
+            async with asyncio.timeout(timeout_seconds):
+                terminal = await executor.batch_query(request=request, on_event=on_event)
+        except ToolResultSafetyInspectionFailed:
+            raise
+        except Exception as exc:
+            return finish(exc)
+        else:
+            return finish(terminal)

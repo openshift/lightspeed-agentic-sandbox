@@ -28,7 +28,7 @@ The agent implementation (DeepAgents adapter, model routing, MCP client, safety,
 
 ### Lifecycle
 
-6. `batch.main()` lifecycle: read `/input/` and resolve step from `result-template.kind`; resolve the model family once (unsupported Vertex families fail here) and pass it to `resolve_model_route(model_family=...)`; parse reasoning config, MCP servers, and execution limits; `run_readiness_checks(model_family, model_route)` (fail-fast before the LLM); `init_tracer()` when OTEL is configured; discover/admit MCP tools; construct DeepAgents with the resolved route for Anthropic, Vertex/Google, native/custom OpenAI, or Azure; `run_agent_query()`; publish the Result CR via the Kubernetes API; `shutdown_tracer()`; exit.
+6. `batch.main()` lifecycle: read `/input/` and resolve step from `result-template.kind`; resolve the model family once (unsupported Vertex families fail here) and pass it to `resolve_model_route(model_family=...)`; parse reasoning config, MCP servers, and execution limits; `run_readiness_checks(model_family, model_route)` (fail-fast before the LLM); `init_tracer()` when OTEL is configured; discover/admit MCP tools; construct DeepAgents with the resolved route for Anthropic, Vertex/Google, native/custom OpenAI, or Azure; `AgentExecutor.batch_query()` under `observe_batch()`; publish the Result CR via the Kubernetes API; `shutdown_tracer()`; exit.
 
 7. Provider is selected once per run through `resolve_model_family()` and `resolve_model_route()`. All supported providers return typed model routes for DeepAgents; Vertex accepts only Anthropic and Google model families. The same family object supplies credential readiness requirements.
 

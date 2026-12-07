@@ -18,7 +18,7 @@ Tool-result redaction occurs at the actual tool-call return boundary before nati
 
 2. The sandbox MUST create an `execute_tool {gen_ai.tool.name}` span for each local tool execution. Tool spans are `INTERNAL` children of the invocation span and use only actual SDK tool-call IDs.
 
-3. `run_agent_query()` creates the canonical invocation span. DeepAgents' per-query LangChain callback owns native tool and main-agent generation spans; `AuditLogger` retains event-based tool spans only as a fallback for providers without native tool capture. DeepAgents disables that fallback to avoid duplicate executions. Each accepted generation and each local `execute_tool` span is a direct child of the canonical `invoke_agent` span, which is itself a child of the received operator context. Spans under the exact `gcp.vertex.agent` instrumentation scope are omitted only by the stdout and OTLP trace exporters (rule 4h); this filter does not imply an active ADK provider adapter.
+3. `observe_batch()` creates the canonical invocation span. DeepAgents' per-query LangChain callback owns native tool and main-agent generation spans; `AuditLogger` retains event-based tool spans only as a fallback for providers without native tool capture. DeepAgents disables that fallback to avoid duplicate executions. Each accepted generation and each local `execute_tool` span is a direct child of the canonical `invoke_agent` span, which is itself a child of the received operator context. Spans under the exact `gcp.vertex.agent` instrumentation scope are omitted only by the stdout and OTLP trace exporters (rule 4h); this filter does not imply an active ADK provider adapter.
 
 ### GenAI Attributes — Invocation Span
 
@@ -86,7 +86,7 @@ Use strict JSON parsing for tool strings: accept standards-compliant finite JSON
 
 ### Trace Context Reception
 
-10. When audit or OTLP export is enabled (`otel_runtime_enabled()`), `batch.main()` calls `init_tracer()` before `run_agent_query()`. When the operator sets W3C `TRACEPARENT` on the pod, `batch.main()` passes it to `run_agent_query()` so `invoke_agent` is a child of the operator phase span.
+10. When audit or OTLP export is enabled (`otel_runtime_enabled()`), `batch.main()` calls `init_tracer()` before batch execution. When the operator sets W3C `TRACEPARENT` on the pod, `batch.main()` passes it to `observe_batch()` so `invoke_agent` is a child of the operator phase span.
 
 11. If `TRACEPARENT` is unset or invalid, the sandbox MUST generate a new trace ID for the run (graceful degradation).
 

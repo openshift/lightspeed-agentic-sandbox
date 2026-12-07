@@ -38,8 +38,9 @@ async def test_run_agent_query_traces_main_generations_and_raw_shape_response(
 ) -> None:
     from opentelemetry.trace import SpanKind
 
-    from lightspeed_agent_core.providers import deepagents as mod
-    from lightspeed_agentic.execution.run_agent import run_agent_query
+    from lightspeed_agent_core.execution_types import ProviderQueryOptions
+    from lightspeed_agent_core.executor import AgentExecutor
+    from tests.helpers import run_observed_query
 
     monkeypatch.setenv("CLAUDE_CODE_USE_VERTEX", "1")
     monkeypatch.setenv("CLAUDE_CODE_USE_BEDROCK", "1")
@@ -55,22 +56,23 @@ async def test_run_agent_query_traces_main_generations_and_raw_shape_response(
         ),
     )
 
-    result = await run_agent_query(
-        mod.DeepAgentsProvider(model_route, filesystem=TEST_FILESYSTEM),
-        prompt="Summarize the deployment status using a subagent.",
-        system_prompt="Follow instructions.",
-        output_schema={
-            "title": "OutputModel",
-            "type": "object",
-            "properties": {"status": {"type": "string"}},
-            "required": ["status"],
-        },
-        context=None,
-        skills_dir=str(tmp_path),
+    result = await run_observed_query(
+        AgentExecutor(model_route=model_route, mode="batch", filesystem=TEST_FILESYSTEM),
+        request=ProviderQueryOptions(
+            prompt="Summarize the deployment status using a subagent.",
+            system_prompt="Follow instructions.",
+            max_turns=TEST_WORKFLOW_MAX_TURNS,
+            cwd=str(tmp_path),
+            output_schema={
+                "title": "OutputModel",
+                "type": "object",
+                "properties": {"status": {"type": "string"}},
+                "required": ["status"],
+            },
+            tool_output_inspection_enabled=False,
+        ),
         model="must-not-override-route",
-        max_turns=TEST_WORKFLOW_MAX_TURNS,
         timeout_seconds=30,
-        tool_output_inspection_enabled=False,
         audit_enabled=False,
         capture_content=False,
         agenticrun_uid="run-trace-test",

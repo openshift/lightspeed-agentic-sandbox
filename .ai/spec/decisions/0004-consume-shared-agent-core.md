@@ -1,7 +1,7 @@
 # 0004 — Move the Agent Implementation into the Shared Execution Core
 
 - **Jira:** [OLS-4671](https://redhat.atlassian.net/browse/OLS-4671)
-- **Status:** Proposed; implementation [PLANNED: OLS-4671]
+- **Status:** Partially implemented: batch uses the in-tree `AgentExecutor`; external release sdist consumption remains planned under OLS-4671.
 - **Date:** 2026-11-23
 - **Applies to:** lightspeed-agentic-sandbox
 - **Parent:** workspace `.ai/spec/decisions/0053-shared-deepagents-execution-core.md`; contract workspace `.ai/spec/what/unified-execution-core.md`

@@ -34,7 +34,7 @@ There is **no HTTP server** in the sandbox — no FastAPI, no `/health`, `/ready
 graph TD
     subgraph "Batch entrypoint"
         Batch["batch.py<br/>read /input, publish Result"]
-        RunAgent["run_agent.py<br/>run_agent_query()"]
+        RunAgent["execution/run_agent.py<br/>observe_batch()"]
         Readiness["readiness.py<br/>run_readiness_checks()"]
     end
 
@@ -91,7 +91,7 @@ graph TD
 sequenceDiagram
     participant Op as Operator
     participant Batch as batch.py
-    participant Agent as run_agent_query()
+    participant Agent as AgentExecutor.batch_query()
     participant Provider as Provider Adapter
     participant SDK as Vendor SDK
     participant LLM as LLM API
@@ -100,8 +100,8 @@ sequenceDiagram
     Op->>Batch: mount /input/*, start pod
     Batch->>Batch: resolve_model_family(), resolve_model_route(model_family=...)
     Batch->>Batch: run_readiness_checks(model_family)
-    Batch->>Batch: DeepAgentsProvider(model_route)
-    Batch->>Agent: system prompt, query, schema, context
+    Batch->>Batch: Format context, compute deadline, open observe_batch()
+    Batch->>Agent: ProviderQueryOptions and on_event callback
     Agent->>Provider: query(ProviderQueryOptions)
     Provider->>SDK: SDK-specific invocation
     SDK->>LLM: API calls (multi-turn)
@@ -109,12 +109,13 @@ sequenceDiagram
     loop Event stream
         SDK-->>Provider: SDK events
         Provider-->>Agent: ProviderEvent
-        Agent->>Agent: EventLogger.log()
+        Agent-->>Batch: on_event(ProviderEvent)
     end
 
     SDK-->>Provider: Final result
     Provider-->>Agent: ResultEvent
-    Agent-->>Batch: AgentRunResult
+    Agent-->>Batch: ResultEvent
+    Batch->>Batch: finish(ResultEvent) maps to AgentResult
     Batch->>K8s: create_namespaced_custom_object (Result)
     Batch->>K8s: replace_namespaced_custom_object_status
     Batch-->>Op: exit 0 (or termination-log + exit 1 on infra failure)
