@@ -886,6 +886,52 @@ class TestJsonSchemaToPydantic:
         assert instance.name == "test"
         assert instance.count == 5
 
+    def test_one_of_items_keep_object_structure(self) -> None:
+        import pydantic
+
+        from lightspeed_agent_core.providers.deepagents import _json_schema_to_pydantic
+
+        schema = {
+            "type": "object",
+            "properties": {
+                "components": {
+                    "type": "array",
+                    "items": {
+                        "oneOf": [
+                            {
+                                "type": "object",
+                                "properties": {
+                                    "type": {"type": "string", "enum": ["ota_a"]},
+                                    "decision": {"type": "string", "enum": ["PASS", "FAIL"]},
+                                },
+                                "required": ["type", "decision"],
+                            },
+                            {
+                                "type": "object",
+                                "properties": {
+                                    "type": {"type": "string", "enum": ["ota_b"]},
+                                    "score": {"type": "integer"},
+                                },
+                                "required": ["type", "score"],
+                            },
+                        ]
+                    },
+                }
+            },
+            "required": ["components"],
+        }
+        model = _json_schema_to_pydantic(schema)
+        valid = model(
+            components=[{"type": "ota_a", "decision": "PASS"}, {"type": "ota_b", "score": 3}]
+        )
+        dumped = valid.model_dump()["components"]
+        assert dumped[0]["decision"] == "PASS"
+        assert dumped[1]["score"] == 3
+        with pytest.raises(pydantic.ValidationError):
+            model(components=['{"type": "ota_a", "decision": "WARN"}'])
+        with pytest.raises(pydantic.ValidationError):
+            model(components=[{"type": "ota_a", "decision": "WARN"}])
+
     def test_enum_field(self) -> None:
         from lightspeed_agent_core.providers.deepagents import _json_schema_to_pydantic
 

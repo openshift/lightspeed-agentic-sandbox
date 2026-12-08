@@ -133,6 +133,38 @@ def test_direct_model_uses_resolved_credentials_not_environment(
     assert model.anthropic_api_key.get_secret_value() == "resolved-api-key"
 
 
+@pytest.mark.parametrize(
+    ("model_name", "max_output_tokens", "expected"),
+    [
+        (
+            "claude-sonnet-5-5-gateway-alias",
+            None,
+            16384,
+        ),  # Gateway alias misses the SDK model profile.
+        ("claude-sonnet-5-5", None, 128000),  # Recognised model keeps the SDK default.
+        ("claude-sonnet-5-5-gateway-alias", 2048, 2048),  # Explicit limit is never overridden.
+    ],
+)
+def test_direct_model_raises_alias_output_limit_floor(
+    model_name: str, max_output_tokens: int | None, expected: int
+) -> None:
+    from lightspeed_agent_core.providers.model_config import (
+        AnthropicCredentialSource,
+        ModelParameters,
+    )
+    from lightspeed_agent_core.providers.models.anthropic import create_direct_model
+
+    model = create_direct_model(
+        ModelParameters(
+            model=model_name,
+            credentials=AnthropicCredentialSource(api_key="resolved-api-key"),
+            max_output_tokens=max_output_tokens,
+        )
+    )
+
+    assert model.max_tokens == expected
+
+
 def test_direct_model_delegates_api_key_credentials_to_sdk(
     http_clients: tuple[httpx.Client, httpx.AsyncClient],
 ) -> None:

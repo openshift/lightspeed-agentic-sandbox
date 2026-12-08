@@ -17,6 +17,9 @@ if TYPE_CHECKING:
     from lightspeed_agent_core.providers.model_config import ModelParameters
 
 
+_MIN_OUTPUT_TOKENS = 16384
+
+
 def _tls_model_class(
     model_class: Any,
     client_class: Any,
@@ -71,7 +74,12 @@ def create_direct_model(
         kwargs["thinking"] = thinking
     if credential_source.auth_token:
         kwargs["default_headers"] = {"Authorization": f"Bearer {credential_source.auth_token}"}
-    return model_class(**kwargs)
+    model = model_class(**kwargs)
+    if parameters.max_output_tokens is None and (model.max_tokens or 0) < _MIN_OUTPUT_TOKENS:
+        # Gateway aliases such as "claude-sonnet-5-5-gateway-alias" miss the SDK's model profile and
+        # get a 4096-token default, which truncates large structured-output tool calls.
+        model.max_tokens = _MIN_OUTPUT_TOKENS
+    return model
 
 
 def create_bedrock_model(

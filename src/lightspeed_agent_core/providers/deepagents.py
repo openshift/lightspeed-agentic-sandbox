@@ -17,7 +17,7 @@ from collections import defaultdict, deque
 from collections.abc import AsyncGenerator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated, Any, Literal, cast
+from typing import TYPE_CHECKING, Annotated, Any, Literal, Union, cast
 from uuid import UUID
 
 from opentelemetry import context as otel_context
@@ -180,7 +180,15 @@ def _json_schema_to_pydantic(schema: dict[str, Any], name: str = "OutputModel") 
 
 
 def _resolve_field_type(schema: dict[str, Any], name: str) -> Any:
-    json_type = schema.get("type", "string")
+    variants = schema.get("oneOf") or schema.get("anyOf")
+    if variants:
+        variant_types = tuple(
+            _resolve_field_type(variant, f"{name}_option{index}")
+            for index, variant in enumerate(variants)
+        )
+        return Union[variant_types]  # noqa: UP007
+
+    json_type = schema.get("type", "object" if "properties" in schema else "string")
 
     if json_type == "object":
         return _json_schema_to_pydantic(schema, name.title().replace("_", ""))
