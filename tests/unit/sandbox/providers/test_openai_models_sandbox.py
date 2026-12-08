@@ -17,10 +17,10 @@ from lightspeed_agent_core.execution_types import ProviderQueryOptions
 from lightspeed_agent_core.executor import AgentExecutor
 from lightspeed_agent_core.telemetry.tracing import AUXILIARY_GENERATION_ATTRIBUTE
 from tests.helpers import TEST_FILESYSTEM, TEST_WORKFLOW_MAX_TURNS
-from tests.unit.core.providers.test_openai_models import (
+from tests.unit.providers.test_openai_models import (
     _openai_chat_completion,
 )
-from tests.unit.core.providers.test_openai_models import (
+from tests.unit.providers.test_openai_models import (
     captured_openai_requests as captured_openai_requests,
 )
 

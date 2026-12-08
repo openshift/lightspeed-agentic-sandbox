@@ -5,7 +5,7 @@
 - **Date:** 2026-11-23
 - **Applies to:** lightspeed-agentic-sandbox
 - **Parent:** workspace `.ai/spec/decisions/0053-shared-deepagents-execution-core.md`; contract workspace `.ai/spec/what/unified-execution-core.md`
-- **Behavior:** [provider-contract.md](../what/provider-contract.md#shared-execution-core-planned-ols-4671), rules 68–74 The move preserves the sandbox's [OLS-4998 step-limit recovery](../what/run-api.md#step-limit-recovery-ols-4998); chat reuses its progress capture without enabling interactive continuation in batch.
+- **Behavior:** [provider-contract.md](../what/provider-contract.md#shared-execution-core), rules 68–74 The move preserves the sandbox's [OLS-4998 step-limit recovery](../what/run-api.md#step-limit-recovery-ols-4998); chat reuses its progress capture without enabling interactive continuation in batch.
 
 ## Context
 

@@ -24,41 +24,17 @@ from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
 from lightspeed_agent_core.execution_types import ProviderQueryOptions
 from lightspeed_agent_core.executor import AgentExecutor
 from lightspeed_agent_core.inspection.errors import ToolResultSafetyInspectionFailed
-from lightspeed_agent_core.providers.deepagents import DeepAgentsFilesystemPolicy
-from lightspeed_agent_core.providers.model_router import (
-    ModelCreator,
-    ModelParameters,
-    ResolvedModelRoute,
-)
 from lightspeed_agent_core.providers.token_usage import InvocationUsage
 from lightspeed_agentic.execution.run_agent import (
     AgentResult,
     observe_batch,
 )
+from tests.core_support import load_core_test_module
 
-# Workflow budgets include SDK middleware graph steps, not just model calls.
-TEST_WORKFLOW_MAX_TURNS = 20
-
-
-TEST_FILESYSTEM = DeepAgentsFilesystemPolicy(
-    startup_input_dir=Path("/test-startup-input"),
-    artifacts_dir=Path.home() / ".deepagents",
-    inherit_shell_env=True,
-)
-
-
-def make_model_route(
-    create_model: ModelCreator, *, model: str = "claude-sonnet-4-6"
-) -> ResolvedModelRoute:
-    """Build an explicit route around an offline test model constructor."""
-    return ResolvedModelRoute(
-        route="anthropic",
-        model=model,
-        create_model=create_model,
-        model_parameters=ModelParameters(model=model),
-        telemetry_provider="anthropic",
-        structured_output_method="function_calling",
-    )
+_core_helpers = load_core_test_module("helpers")
+TEST_FILESYSTEM = _core_helpers.TEST_FILESYSTEM
+TEST_WORKFLOW_MAX_TURNS = _core_helpers.TEST_WORKFLOW_MAX_TURNS
+make_model_route = _core_helpers.make_model_route
 
 
 @pytest.fixture

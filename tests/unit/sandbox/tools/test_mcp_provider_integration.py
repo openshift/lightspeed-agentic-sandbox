@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from lightspeed_agent_core.execution_types import ToolResultEvent
-from tests.unit.core.execution.test_deepagents import (
+from tests.unit.execution.test_deepagents import (
     _base_options,
     _capturing_fake_chat_model,
     _collect_events,

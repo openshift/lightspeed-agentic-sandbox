@@ -27,11 +27,11 @@ from lightspeed_agent_core.telemetry.tracing import AUXILIARY_GENERATION_ATTRIBU
 from lightspeed_agentic.startup.config import resolve_model_family
 from lightspeed_agentic.startup.readiness import run_readiness_checks
 from tests.helpers import TEST_FILESYSTEM, TEST_WORKFLOW_MAX_TURNS
-from tests.unit.core.providers.test_azure_credentials import (
+from tests.unit.providers.test_azure_credentials import (
     azure_identity_http as azure_identity_http,
 )
-from tests.unit.core.providers.test_azure_models import azure_http as azure_http
-from tests.unit.core.providers.test_openai_models import (
+from tests.unit.providers.test_azure_models import azure_http as azure_http
+from tests.unit.providers.test_openai_models import (
     _openai_chat_completion,
     _openai_response,
     _openai_response_stream,

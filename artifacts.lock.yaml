@@ -1,4 +1,7 @@
 ---
 metadata:
   version: "1.0"
-artifacts: []
+artifacts:
+  - download_url: "https://github.com/openshift/lightspeed-agent-base/releases/download/v0.1.2/lightspeed_agent_base-0.1.2.tar.gz"
+    checksum: "sha256:b3a0c6187d85d6be4433b18408ce94984fe869bbd56ffcf666763b885d05d841"
+    filename: "lightspeed_agent_base-0.1.2.tar.gz"

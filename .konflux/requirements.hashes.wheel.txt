@@ -171,8 +171,6 @@ pydantic-core==2.46.4 \
     --hash=sha256:bbc9884932978a8f52c59aac4a0a273c8e514d303fd040c38b0436b37e57ed33
 pydantic-settings==2.14.2 \
     --hash=sha256:0398c90f6e52de6fc403d1aa3dfd53c7be8e011759e7fcd7b317fffb0649f726
-pyjwt==2.14.0 \
-    --hash=sha256:050a6c242167127a342838a07c14e2dd3139ace09a035b183d30072baed7024e
 python-dateutil==2.9.0.post0 \
     --hash=sha256:48d0381d3876a6f959d2731ffddb508ea44e2f55212e48c3eea2c9b187c15712
 python-dotenv==1.2.2 \

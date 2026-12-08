@@ -1064,7 +1064,7 @@ async def test_evaluator_uses_actual_openai_sdk_and_isolated_structured_classifi
 
     from lightspeed_agent_core.connectivity import tls
     from tests.evaluation.runner import run_configured
-    from tests.unit.core.providers.test_openai_models import (
+    from tests.unit.providers.test_openai_models import (
         _openai_chat_completion,
         _openai_response,
     )
@@ -1312,7 +1312,11 @@ def _run_ci_dispatch(
         f"#!{sys.executable}\nimport json,os,sys\nfrom pathlib import Path\n"
         "args = sys.argv[1:]\n"
         "if args == ['sync', '--all-extras']: raise SystemExit(0)\n"
-        f"if args[:3] == ['run','pytest','-q']: raise SystemExit({precheck_exit})\n"
+        "if args[:6] == ['run', '--locked', 'python', 'tests/run_with_core.py', '--core', '-q']:\n"
+        " assert len(args[6:]) == 4 and all(\n"
+        "  item.startswith('tests/unit/providers/test_openai_models.py::') for item in args[6:]\n"
+        " )\n"
+        f" raise SystemExit({precheck_exit})\n"
         "if args[:4] == ['run','--extra','e2e','pytest']:\n"
         f"    phase,code = 'bdd',{bdd_exit}\n"
         "    junit = next(arg.split('=',1)[1] for arg in args if arg.startswith('--junitxml='))\n"

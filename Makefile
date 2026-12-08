@@ -21,7 +21,7 @@ endif
 endif
 
 .PHONY: install install-all lock test test-unit lint format mypy verify verify-hermetic-requirements e2e image clean help \
-       bump install-uv rpm-lockfile konflux-requirements check-unused-deps
+       bump install-uv rpm-lockfile konflux-requirements check-unused-deps update-core
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | \
@@ -41,7 +41,7 @@ test: test-unit ## Run unit tests
 test-unit: ## Run unit tests and upload the coverage report to codecov.io
 	@echo "Running unit tests..."
 	@echo "Reports will be written to ${ARTIFACT_DIR}"
-	$(UV) run pytest tests/unit -v \
+	$(UV) run --locked python tests/run_with_core.py tests/unit -v \
 		--cov=lightspeed_agentic --cov=lightspeed_agent_core \
 		--cov-report term-missing \
 		--cov-report "xml:${ARTIFACT_DIR}/coverage_unit.xml" \
@@ -97,6 +97,34 @@ bump: install-uv ## Refresh dependencies, or target PKG=<name> VERSION=<minimum>
 		-u UV_EXTRA_INDEX_URL -u PIP_INDEX_URL -u PIP_EXTRA_INDEX_URL \
 		UV_NO_CONFIG=1 PIP_CONFIG_FILE=/dev/null \
 		uv lock $(if $(PKG),-P "$(PKG)>=$(VERSION)",--upgrade)
+
+update-core: export CORE_VERSION = $(VERSION)
+update-core: ## Pin a published agent-base release (VERSION=x.y.z)
+	@set -eu; \
+	version="$${CORE_VERSION:-}"; \
+	printf '%s\n' "$$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$$' || { echo 'Usage: make update-core VERSION=x.y.z' >&2; exit 2; }; \
+	file="lightspeed_agent_base-$$version.tar.gz"; \
+	url="https://github.com/openshift/lightspeed-agent-base/releases/download/v$$version/$$file"; \
+	tmp=$$(mktemp -d); \
+	trap 'rm -rf "$$tmp"' EXIT; \
+	curl -fsSL "$$url" -o "$$tmp/$$file"; \
+	curl -fsSL "$$url.sha256" -o "$$tmp/$$file.sha256"; \
+	if command -v sha256sum >/dev/null 2>&1; then \
+		hash=$$(sha256sum "$$tmp/$$file"); \
+	else \
+		hash=$$(shasum -a 256 "$$tmp/$$file"); \
+	fi; \
+	hash=$${hash%% *}; \
+	[ "$$(cat "$$tmp/$$file.sha256")" = "$$hash  $$file" ] || { echo 'Core release checksum mismatch' >&2; exit 1; }; \
+	$(UV) run --locked python tests/run_with_core.py --check-release "$$tmp/$$file"; \
+	cp pyproject.toml uv.lock artifacts.lock.yaml "$$tmp/"; \
+	trap 'rc=$$?; if [ "$$rc" -ne 0 ]; then cp "$$tmp/pyproject.toml" "$$tmp/uv.lock" "$$tmp/artifacts.lock.yaml" .; fi; rm -rf "$$tmp"; exit "$$rc"' EXIT; \
+	CORE_URL="$$url" CORE_HASH="sha256:$$hash" CORE_FILE="$$file" perl -0pi -e 'my $$n = s{(?<=lightspeed-agent-base \@ )https://[^"\s]+}{$$ENV{CORE_URL}}g; die qq(Expected one core dependency\n) unless $$n == 1' pyproject.toml; \
+	CORE_URL="$$url" CORE_HASH="sha256:$$hash" CORE_FILE="$$file" perl -0pi -e 'my $$n = s{(download_url: ")https://github\.com/openshift/lightspeed-agent-base/[^"\n]+("\n\s+checksum: ")sha256:[a-f0-9]{64}("\n\s+filename: ")lightspeed_agent_base-[^"\n]+}{$${1}$$ENV{CORE_URL}$${2}$$ENV{CORE_HASH}$${3}$$ENV{CORE_FILE}}g; die qq(Expected one core artifact\n) unless $$n == 1' artifacts.lock.yaml; \
+	$(UV) lock; \
+	$(UV) run --locked python tests/run_with_core.py --check "$$version"; \
+	$(MAKE) verify-hermetic-requirements; \
+	$(MAKE) test
 
 konflux-requirements: bump ## Compatibility alias for make bump
 

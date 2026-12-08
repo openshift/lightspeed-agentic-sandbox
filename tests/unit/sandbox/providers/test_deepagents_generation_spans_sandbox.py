@@ -10,7 +10,7 @@ from unittest.mock import Mock
 import pytest
 
 from tests.helpers import TEST_FILESYSTEM, TEST_WORKFLOW_MAX_TURNS, make_model_route
-from tests.unit.core.execution.test_deepagents_generation_spans import (
+from tests.unit.execution.test_deepagents_generation_spans import (
     _generation_messages,
     _graph_generation_model,
 )
