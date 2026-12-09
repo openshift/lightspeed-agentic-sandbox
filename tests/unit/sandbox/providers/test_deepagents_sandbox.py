@@ -21,7 +21,7 @@ from lightspeed_agent_core.execution_types import (  # type: ignore[import-untyp
 from lightspeed_agent_core.executor import AgentExecutor
 from lightspeed_agentic.startup.config import resolve_model_family
 from tests.helpers import TEST_FILESYSTEM, TEST_WORKFLOW_MAX_TURNS, make_model_route
-from tests.unit.core.execution.test_deepagents import (
+from tests.unit.execution.test_deepagents import (
     _base_options,
     _capturing_fake_chat_model,
     _collect_events,

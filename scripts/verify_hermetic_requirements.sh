@@ -34,8 +34,11 @@ normalize_pinned() {
 # --- Export runtime deps from uv.lock (with same extras as Konflux) ---
 log "Exporting runtime dependencies from uv.lock"
 UV_RAW=$(uv export --locked --no-dev --extra all --no-editable --no-header --no-annotate --format requirements.txt)
-UV_PKGS=$(echo "$UV_RAW" | grep -E '^[a-zA-Z0-9]' | normalize_names)
-UV_PINNED=$(echo "$UV_RAW" | normalize_pinned)
+# Core is prefetched as a generic artifact, not resolved from an index.
+uv run --locked python tests/run_with_core.py --check
+UV_INDEX_RAW=$(grep -v '^lightspeed-agent-base @ ' <<< "$UV_RAW")
+UV_PKGS=$(echo "$UV_INDEX_RAW" | grep -E '^[a-zA-Z0-9]' | normalize_names)
+UV_PINNED=$(echo "$UV_INDEX_RAW" | normalize_pinned)
 UV_COUNT=$(echo "$UV_PKGS" | wc -l | tr -d ' ')
 
 # --- Validate hash files exist ---

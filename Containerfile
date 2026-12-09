@@ -34,7 +34,7 @@ COPY .konflux/requirements.hashes.*.txt .konflux/requirements.hermetic.txt ./
 # when using --no-index --find-links.
 ARG HERMETIC_BUILD=false
 RUN if [ "${HERMETIC_BUILD}" = "true" ]; then \
-        pip3.12 install --no-cache-dir uv && \
+        pip3.12 install --no-cache-dir --no-index --find-links ${PIP_FIND_LINKS} uv && \
         uv venv && \
         for f in requirements.hashes.wheel.txt requirements.hashes.source.txt requirements.hashes.wheel.pypi.txt; do \
             sed -i '/^--index-url /d' "$f"; \
@@ -43,7 +43,11 @@ RUN if [ "${HERMETIC_BUILD}" = "true" ]; then \
             --find-links ${PIP_FIND_LINKS} --no-deps \
             -r requirements.hashes.wheel.txt \
             -r requirements.hashes.source.txt \
-            -r requirements.hashes.wheel.pypi.txt; \
+            -r requirements.hashes.wheel.pypi.txt && \
+        uv pip install --python .venv/bin/python --offline --no-cache --no-index \
+            --find-links ${PIP_FIND_LINKS} --no-deps \
+            /cachi2/output/deps/generic/lightspeed_agent_base-*.tar.gz && \
+        uv pip check --python .venv/bin/python; \
     else \
         pip3.12 install --no-cache-dir uv && \
         uv sync --extra all --no-dev --locked; \
