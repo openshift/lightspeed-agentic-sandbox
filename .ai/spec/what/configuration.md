@@ -24,6 +24,7 @@ Anthropic routes and the Vertex/Google Gemini route use the shared DeepAgents ha
     | `LIGHTSPEED_PROVIDER_REGION` | No | Cloud region; Vertex defaults to `global`, Bedrock falls back to `AWS_REGION` then `us-east-1` |
     | `LIGHTSPEED_PROVIDER_API_VERSION` | When provider=`azure` | API version |
     | `LIGHTSPEED_REASONING_CONFIG` | No | JSON-serialized reasoning config from `Agent.spec.reasoningConfig`. When absent, SDK defaults apply. |
+    | `LIGHTSPEED_MAX_OUTPUT_TOKENS` | No | Positive integer output-token limit from `Agent.spec.maxOutputTokens`. Passed to the model constructors as the per-request output limit. When absent or empty, each SDK default applies; a non-positive or non-integer value fails startup. |
     | `LIGHTSPEED_AGENT_TIMEOUT_SECONDS` | Yes [PLANNED: OLS-3743] | Whole-agent invocation budget resolved from the selected Agent step timeout or the operator default. |
     | `LIGHTSPEED_AGENT_MAX_TURNS` | Yes [PLANNED: OLS-3743] | LangGraph step cap (not a model-call cap), resolved from `Agent.spec.maxTurns` or the operator default of 200. Exhaustion may trigger one separate finalization call without action tools. |
     | `LIGHTSPEED_TOOL_OUTPUT_INSPECTION_ENABLED` | No [PLANNED: OLS-3928] | Enable DeepAgents tool-result inspection. Default: `true`. |
@@ -235,6 +236,7 @@ OPENAI_API_KEY: <token-or-placeholder>
 | `LIGHTSPEED_TLS_CIPHER_SUITES` | JSON array of resolved cipher suites from the operator handoff. |
 | `/var/run/secrets/lightspeed/tls/` | Common read-only root for additional and integration CA files. |
 | `LIGHTSPEED_REASONING_CONFIG` | JSON reasoning config from operator. Parsed at startup, passed to adapters via `ProviderQueryOptions`. |
+| `LIGHTSPEED_MAX_OUTPUT_TOKENS` | Optional output-token limit from operator. Parsed at startup into the resolved model family; unset keeps SDK defaults. |
 | `/var/run/secrets/llm-credentials/` | LLM credential files mounted by operator (unconditional). |
 | `/var/run/secrets/kubernetes.io/serviceaccount/token` | Projected SA token for MCP `ServiceAccountToken` header resolution. |
 | `/var/secrets/mcp/<secretName>` or `/var/secrets/mcp/<secretName>/` | MCP header Secret value mounted by the operator for `Secret`-sourced headers; the runtime supports a direct single-value file or a directory containing the single value. |
