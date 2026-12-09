@@ -46,6 +46,7 @@ from lightspeed_agentic.publish_results.publish import (
 )
 from lightspeed_agentic.startup.config import (
     parse_agent_timeout,
+    parse_max_output_tokens,
     parse_max_turns,
     parse_reasoning_config,
     parse_tool_output_inspection_enabled,
@@ -193,6 +194,7 @@ async def _batch() -> None:
         mcp_servers = parse_mcp_servers()
         agent_timeout_seconds = parse_agent_timeout()
         agent_max_turns = parse_max_turns()
+        max_output_tokens = parse_max_output_tokens()
         tool_output_inspection_enabled = parse_tool_output_inspection_enabled()
         tool_output_redaction_enabled = parse_tool_output_redaction_enabled()
         readiness_ok, readiness_checks = run_readiness_checks(model_family, model_route)
@@ -214,6 +216,7 @@ async def _batch() -> None:
         executor = AgentExecutor(
             model_route=model_route,
             mode="batch",
+            max_output_tokens=max_output_tokens,
             filesystem=DeepAgentsFilesystemPolicy(
                 startup_input_dir=Path(INPUT_DIR),
                 artifacts_dir=Path(os.environ.get("HOME", "/home/agent")) / ".deepagents",
