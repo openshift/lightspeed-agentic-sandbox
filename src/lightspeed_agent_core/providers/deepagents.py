@@ -50,6 +50,7 @@ from lightspeed_agent_core.providers.token_usage import (
     summarize_usage,
     tool_tokens_from_main_calls,
 )
+from lightspeed_agent_core.rbac_rules import drop_hedged_rbac_rules
 from lightspeed_agent_core.redaction.engine import CompiledRuleSet
 from lightspeed_agent_core.telemetry.audit import _set_tool_payload
 from lightspeed_agent_core.telemetry.metrics import tool_duration
@@ -740,6 +741,10 @@ async def _shape_structured_output(
         pass
     else:
         try:
+            # Drop hedged RBAC rules before validation so schema constraints
+            # (minItems/minLength, matching the CRD) and publish-time
+            # normalization agree on what is salvageable (OLS-3465).
+            drop_hedged_rbac_rules(agent_output)
             # This fast path creates no shaping model and contributes no shaping tokens.
             return _validate_structured_output(agent_output, validation_schema)
         except (ValueError, RecursionError):
@@ -770,7 +775,14 @@ async def _shape_structured_output(
             "Use native JSON types: booleans for boolean fields, arrays for array fields, "
             "and objects for object fields. "
             "Never serialize an array or object as a string. "
-            "Base the field values only on the agent run output."
+            "Base the field values only on the agent run output. "
+            "Never invent placeholder entries the agent output does not contain — "
+            "in particular, never fabricate RBAC rules. When a required "
+            "container such as `rbac`, `namespaceScoped`, or `clusterScoped` "
+            "has no data, return it as an empty object or empty array. Never "
+            "return an RBAC rule with empty `apiGroups`, `resources`, or "
+            "`verbs`, or with an empty `justification` — omit the whole rule "
+            "instead."
         )
         if recovering:
             shape_content += (
@@ -815,6 +827,8 @@ async def _shape_structured_output(
                     raise ValueError("Structured output response is missing parsed output")
                 if result.get("parsing_error") is not None:
                     raise ValueError("Structured output parsing failed")
+                # Same pre-validation RBAC drop as the fast path (OLS-3465).
+                drop_hedged_rbac_rules(result["parsed"])
                 parsed = _validate_structured_output(result["parsed"], validation_schema)
             except (ValueError, RecursionError):
                 # First invalid response gets one corrective prompt; second failure is terminal.
@@ -1363,7 +1377,10 @@ class DeepAgentsProvider(AgentProvider):
                     recovering=True,
                 )
                 result_text = stringify(structured)
-                _validate_structured_output(json.loads(result_text), options.output_schema)
+                recovered_output = json.loads(result_text)
+                # Same pre-validation RBAC drop as the shaping path (OLS-3465).
+                drop_hedged_rbac_rules(recovered_output)
+                _validate_structured_output(recovered_output, options.output_schema)
             except Exception as recovery_error:
                 logger.warning("Step-limit recovery failed (%s)", type(recovery_error).__name__)
                 raise exc from None

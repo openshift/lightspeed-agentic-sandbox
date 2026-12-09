@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from typing import Any
 
 import pytest
 
@@ -554,3 +555,190 @@ class TestBuildConditionsTimeout:
             timed_out=False,
         )
         assert conds[1]["reason"] == "Failed"
+
+
+def _option(**overrides: Any) -> dict:
+    """Minimal analysis option with an optional rbac override."""
+    opt = {
+        "title": "Restart deployment",
+        "diagnosis": {"summary": "s", "rootCause": "r"},
+        "remediationPlan": {
+            "description": "plan",
+            "actions": [{"command": "kubectl ...", "type": "mutation", "description": "d"}],
+        },
+    }
+    opt.update(overrides)
+    return opt
+
+
+class TestBuildStatusRbacCrdValidation:
+    """OLS-3465: hedged RBAC entries must not produce CRD-invalid status.
+
+    The analysis agent (observed with OpenAI models) sometimes hedges by
+    emitting speculative RBAC rules with empty ``resources``/``verbs`` or
+    empty ``justification`` instead of omitting them. The published status
+    must still satisfy the AnalysisResult CRD, or the API server rejects the
+    patch and the entire analysis is lost.
+    """
+
+    def test_hedged_rule_with_empty_resources_and_verbs(self) -> None:
+        """Example 1 from OLS-3465: clusterScoped rule with empty arrays."""
+        agent = {
+            "actionRequired": True,
+            "options": [
+                _option(
+                    rbac={
+                        "clusterScoped": [
+                            {
+                                "apiGroups": ["route.openshift.io"],
+                                "resources": [],
+                                "verbs": [],
+                                "justification": (
+                                    "May need to list/get cluster-wide route info "
+                                    "(may be unnecessary)"
+                                ),
+                            }
+                        ]
+                    }
+                )
+            ],
+        }
+        status = build_status(
+            "AnalysisResult",
+            agent,
+            started_at=_dt(),
+            completed_at=_dt(),
+        )
+        # The hedged rule is dropped; empty clusterScoped list and rbac object
+        # cascade away; the option itself survives.
+        assert "rbac" not in status["options"][0]
+        assert status["options"][0]["title"] == "Restart deployment"
+
+    def test_hedged_rule_with_empty_string_justification(self) -> None:
+        """OLS-3465 review: empty justification fails CRD minLength after
+        _strip_empty_values deletes the key, producing a Required-value
+        rejection. The whole rule must be dropped instead."""
+        agent = {
+            "actionRequired": True,
+            "options": [
+                _option(
+                    rbac={
+                        "namespaceScoped": [
+                            {
+                                "namespace": "prod",
+                                "apiGroups": ["apps"],
+                                "resources": ["deployments"],
+                                "verbs": ["patch"],
+                                "justification": "",
+                            }
+                        ]
+                    }
+                )
+            ],
+        }
+        status = build_status(
+            "AnalysisResult",
+            agent,
+            started_at=_dt(),
+            completed_at=_dt(),
+        )
+        assert "rbac" not in status["options"][0]
+
+    def test_hedged_rule_with_empty_string_list_items(self) -> None:
+        """OLS-3465 review: empty strings inside resources/verbs pass a
+        truthiness check but fail the CRD's item minLength; _strip_empty_values
+        does not inspect list items. The whole rule must be dropped."""
+        agent = {
+            "actionRequired": True,
+            "options": [
+                _option(
+                    rbac={
+                        "clusterScoped": [
+                            {
+                                "apiGroups": [""],  # valid core group
+                                "resources": [""],
+                                "verbs": ["get", ""],
+                                "justification": "maybe list nodes",
+                            }
+                        ]
+                    }
+                )
+            ],
+        }
+        status = build_status(
+            "AnalysisResult",
+            agent,
+            started_at=_dt(),
+            completed_at=_dt(),
+        )
+        assert "rbac" not in status["options"][0]
+
+    def test_hedged_rule_dropped_but_valid_rules_and_options_survive(self) -> None:
+        """Ticket case: a hedged rule must not lose valid rules in the same
+        scope or valid RBAC in other options — only the hedged rule goes."""
+        valid_ns = {
+            "namespace": "prod",
+            "apiGroups": ["apps"],
+            "resources": ["deployments"],
+            "verbs": ["patch"],
+            "justification": "kubectl patch deployment/foo -n prod",
+        }
+        valid_cluster = {
+            "apiGroups": [""],
+            "resources": ["nodes"],
+            "verbs": ["get"],
+            "justification": "oc get nodes for diagnosis",
+        }
+        hedged = {
+            "apiGroups": ["route.openshift.io"],
+            "resources": [],
+            "verbs": [],
+            "justification": "may be unnecessary",
+        }
+        agent = {
+            "actionRequired": True,
+            "options": [
+                _option(
+                    rbac={
+                        "namespaceScoped": [dict(valid_ns)],
+                        "clusterScoped": [hedged, dict(valid_cluster)],
+                    }
+                ),
+                _option(
+                    title="Second option",
+                    rbac={"namespaceScoped": [dict(valid_ns)]},
+                ),
+            ],
+        }
+        status = build_status(
+            "AnalysisResult",
+            agent,
+            started_at=_dt(),
+            completed_at=_dt(),
+        )
+        # Only the hedged rule is dropped; everything else is unchanged.
+        assert status["options"][0]["rbac"]["namespaceScoped"] == [valid_ns]
+        assert status["options"][0]["rbac"]["clusterScoped"] == [valid_cluster]
+        assert status["options"][1]["rbac"]["namespaceScoped"] == [valid_ns]
+
+    def test_valid_rbac_rules_survive_untouched(self) -> None:
+        """Well-formed rules are preserved exactly."""
+        rule = {
+            "apiGroups": ["apps"],
+            "resources": ["deployments"],
+            "verbs": ["patch"],
+            "justification": "kubectl patch deployment/foo",
+        }
+        agent = {
+            "actionRequired": True,
+            "options": [
+                _option(rbac={"namespaceScoped": [dict(rule, namespace="prod")]}),
+            ],
+        }
+        status = build_status(
+            "AnalysisResult",
+            agent,
+            started_at=_dt(),
+            completed_at=_dt(),
+        )
+        assert status["options"][0]["rbac"]["namespaceScoped"] == [dict(rule, namespace="prod")]
