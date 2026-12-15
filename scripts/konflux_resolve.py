@@ -1112,7 +1112,7 @@ def uv_resolve(
                 else read_pins(
                     [
                         os.path.join(KONFLUX_DIR, f"requirements.hashes.{kind}{suffix}.txt")
-                        for kind in ("wheel", "source", "wheel.pypi")
+                        for kind in ("wheel", "source")
                     ]
                 )
             )
@@ -1170,13 +1170,7 @@ def _parse_uv_output(compiled: str) -> dict[str, dict[str, Any]]:
 
         if not line.startswith("#") and " @ " in line:
             name = normalize_name(line.split(" @ ", 1)[0])
-            if name != "lightspeed-agent-base":
-                raise ValueError(f"No Hermeto prefetch rule for direct requirement: {name}")
-            # Hermeto fetches core via artifacts.lock.yaml. uv has already
-            # resolved its dependencies; keep their index pins below.
-            current_package = None
-            in_via = False
-            continue
+            raise ValueError(f"No Hermeto prefetch rule for direct requirement: {name}")
 
         m = _UV_COMPILED_RE.match(line)
         if m and not line.startswith("#"):
@@ -1286,7 +1280,7 @@ def resolve_environment(
         preferences = read_pins(
             [
                 os.path.join(KONFLUX_DIR, f"requirements.hashes.{kind}{suffix}.txt")
-                for kind in ("wheel", "source", "wheel.pypi")
+                for kind in ("wheel", "source")
             ]
             + [
                 os.path.join(KONFLUX_DIR, f"requirements-build{suffix}.txt"),
@@ -1541,6 +1535,8 @@ def publish_environment(
         | set(build_buckets["rhoai_wheel"])
         | set(build_buckets["pypi_wheel"])
     )
+    if runtime_buckets["pypi_wheel"]:
+        raise ValueError("Sandbox runtime dependencies must use Red Hat wheels or PyPI sdists")
     with tempfile.TemporaryDirectory(prefix="ols-outputs-", dir=KONFLUX_DIR) as scratch:
         outputs = {
             f"requirements.hashes.wheel{suffix}.txt": (
@@ -1549,10 +1545,6 @@ def publish_environment(
             ),
             f"requirements.hashes.source{suffix}.txt": (
                 _source_artifacts(runtime_buckets["pypi_sdist"]),
-                "https://pypi.org/simple",
-            ),
-            f"requirements.hashes.wheel.pypi{suffix}.txt": (
-                runtime_buckets["pypi_wheel"],
                 "https://pypi.org/simple",
             ),
             f"requirements.hermetic{suffix}.txt": (
@@ -1582,15 +1574,6 @@ def publish_environment(
             generated = os.path.join(scratch, f"pipeline-{number}.yaml")
             shutil.copyfile(target, generated)
             patch_tekton_packages(generated, binary_names)
-            content = Path(generated).read_text(encoding="utf-8")
-            wheel_file = f"requirements.hashes.wheel.pypi{suffix}.txt"
-            source_file = f"requirements.hashes.source{suffix}.txt"
-            if f'"{wheel_file}"' not in content:
-                content = content.replace(
-                    f'"{source_file}",',
-                    f'"{source_file}",\n            "{wheel_file}",',
-                )
-            Path(generated).write_text(content, encoding="utf-8")
             staged.append((generated, target))
         for generated, target in staged:
             os.replace(generated, target)

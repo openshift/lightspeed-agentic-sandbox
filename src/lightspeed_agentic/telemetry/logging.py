@@ -4,7 +4,14 @@ from __future__ import annotations
 
 import logging
 
-from lightspeed_agent_core.execution_types import ProviderEvent
+from lightspeed_agent_core.execution_types import (
+    ContentBlockStopEvent,
+    ProviderEvent,
+    ResultEvent,
+    ThinkingDeltaEvent,
+    ToolCallEvent,
+    ToolResultEvent,
+)
 
 logger = logging.getLogger("lightspeed_agentic")
 
@@ -38,8 +45,8 @@ class EventLogger:
             self._continuation = False
 
     def log(self, event: ProviderEvent) -> None:
-        match event.type:
-            case "thinking_delta":
+        match event:
+            case ThinkingDeltaEvent():
                 remaining = event.thinking
                 while remaining:
                     if self._thinking_len == THINKING_BUF_FLUSH:
@@ -50,15 +57,15 @@ class EventLogger:
                     part, remaining = remaining[:available], remaining[available:]
                     self._thinking_buf.append(part)
                     self._thinking_len += len(part)
-            case "content_block_stop":
+            case ContentBlockStopEvent():
                 self._flush_thinking()
-            case "tool_call":
+            case ToolCallEvent():
                 self._flush_thinking()
                 logger.info("[provider:%s] tool_use: %s", self._phase, event.name)
-            case "tool_result":
+            case ToolResultEvent():
                 self._flush_thinking()
                 logger.info("[provider:%s] tool_result", self._phase)
-            case "result":
+            case ResultEvent():
                 self._flush_thinking()
                 logger.info(
                     "[provider:%s] result: tokens=%s",

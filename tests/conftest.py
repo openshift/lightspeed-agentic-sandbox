@@ -29,9 +29,9 @@ class MockExecutor(AgentExecutor):
         ]
 
     async def streaming_query(
-        self, *, request: ProviderQueryOptions
+        self, *, request: ProviderQueryOptions, streaming: bool = True
     ) -> AsyncGenerator[ProviderEvent, None]:
-        del request
+        del request, streaming
         for event in self._events:
             yield event
 

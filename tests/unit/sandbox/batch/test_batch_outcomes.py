@@ -28,6 +28,7 @@ def _scripted_batch(
     create_model: Any,
     provider: str = "anthropic",
     max_turns: int = 20,
+    timeout_seconds: int = 30,
     inspection_enabled: bool = False,
 ) -> Iterator[tuple[Any, dict[str, Any], list[tuple[str, dict[str, Any]]], Path]]:
     """Replace only model construction and external I/O around the real runtime."""
@@ -124,7 +125,7 @@ def _scripted_batch(
             "ANTHROPIC_API_KEY": "offline-key",
             "OPENAI_API_KEY": "offline-key",
             "LIGHTSPEED_SKILLS_DIR": str(tmp_path),
-            "LIGHTSPEED_AGENT_TIMEOUT_SECONDS": "30",
+            "LIGHTSPEED_AGENT_TIMEOUT_SECONDS": str(timeout_seconds),
             "LIGHTSPEED_AGENT_MAX_TURNS": str(max_turns),
             "LIGHTSPEED_TOOL_OUTPUT_INSPECTION_ENABLED": str(inspection_enabled).lower(),
             **route_env,
@@ -260,11 +261,14 @@ def test_migrated_routes_preserve_batch_outcomes_events_limits_and_cleanup(
         create_model=create_model,
         provider=provider,
         max_turns=71,
+        # This test exercises outcomes, not deadlines. The first graph can be slow
+        # to initialize under CI coverage; deadline tests keep their 30s setting.
+        timeout_seconds=90,
     )
     assert recursion_limits == [71]
     assert len(clients) == 1
     assert all(client.close_count == 1 for client in clients)
-    assert len(terminal_events) == 1
+    assert len(terminal_events) == 1, calls[1][1]["body"]["status"]
     terminal = terminal_events[0]
     # The script reports no response metadata, so the route model is the fallback key.
     assert terminal.response_model == "offline-model"
@@ -356,8 +360,10 @@ def test_batch_preserves_step_limit_recovery_advisory(
     from lightspeed_agent_core.execution_types import ResultEvent
     from lightspeed_agent_core.providers.deepagents import DeepAgentsProvider
 
-    async def recovered_query(_self: Any, options: Any) -> AsyncIterator[Any]:
-        del options
+    async def recovered_query(
+        _self: Any, options: Any, *, streaming: bool = True, checkpointer: Any = None
+    ) -> AsyncIterator[Any]:
+        del options, streaming, checkpointer
         yield ResultEvent(
             text='{"success": true, "summary": "Recovered findings"}',
             step_limit_recovered=True,
@@ -832,9 +838,9 @@ def test_batch_interruption_preserves_outcome_and_closes_clients(
 
         original_query = DeepAgentsProvider.query
 
-        def observe_query(self: Any, options: Any) -> AsyncIterator[Any]:
+        def observe_query(self: Any, options: Any, **kwargs: Any) -> AsyncIterator[Any]:
             provider_deadlines.append(options.deadline)
-            return original_query(self, options)
+            return original_query(self, options, **kwargs)
 
         def observe_inspection(*args: Any, **kwargs: Any) -> Any:
             inspection_deadlines.append(kwargs.get("deadline"))

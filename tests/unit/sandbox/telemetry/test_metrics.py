@@ -83,8 +83,9 @@ async def test_failed_run_records_observed_token_usage() -> None:
 
     class FailingAfterCallProvider(MockExecutor):
         async def streaming_query(
-            self, *, request: ProviderQueryOptions
+            self, *, request: ProviderQueryOptions, streaming: bool = True
         ) -> AsyncIterator[ProviderEvent]:
+            del streaming
             request.usage.on_llm_end(
                 LLMResult(
                     generations=[

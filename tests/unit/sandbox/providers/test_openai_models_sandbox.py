@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import shlex
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -26,7 +27,6 @@ from tests.unit.providers.test_openai_models import (
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("classifier_format", ["function_call", "json_text"])
 @pytest.mark.parametrize("reasoning_field", ["reasoning_content", "reasoning"])
 @pytest.mark.parametrize(
     ("structured_output", "expected_usage", "expected_shape_count", "served_model"),
@@ -41,7 +41,6 @@ async def test_compatible_openai_deepagent_runs_skill_and_admitted_mcp_with_insp
     expected_shape_count: int,
     served_model: str,
     reasoning_field: str,
-    classifier_format: str,
 ) -> None:
     from lightspeed_agent_core.execution_types import (
         AdmittedMCPProviderServer,
@@ -148,11 +147,15 @@ async def test_compatible_openai_deepagent_runs_skill_and_admitted_mcp_with_insp
         assert request.headers["authorization"] == "Bearer EMPTY"
         assert body["model"] == served_model
         assert "reasoning" not in body
-        if body.get("tools") and body["tools"][0]["function"]["name"] == "ClassifierDecision":
+        if (
+            body.get("response_format", {}).get("json_schema", {}).get("name")
+            == "ClassifierDecision"
+        ):
             classifier_requests.append(body)
             assert "reasoning_effort" not in body
             assert "verbosity" not in body
-            assert [tool["function"]["name"] for tool in body["tools"]] == ["ClassifierDecision"]
+            assert body["response_format"]["type"] == "json_schema"
+            assert body["response_format"]["json_schema"]["strict"] is False
             payload = json.loads(body["messages"][1]["content"])
             assert payload["resultType"] == "result"
             assert "<tool_data source=" not in payload["content"]
@@ -163,19 +166,6 @@ async def test_compatible_openai_deepagent_runs_skill_and_admitted_mcp_with_insp
                 "role": "assistant",
                 "content": '{"injectionDetected":false,"category":"none"}',
             }
-            if classifier_format == "function_call":
-                classifier_message = {
-                    "role": "assistant",
-                    "content": None,
-                    reasoning_field: "classifier-reasoning-must-stay-isolated",
-                    "tool_calls": [
-                        tool_call(
-                            "call_decision",
-                            "ClassifierDecision",
-                            {"injectionDetected": False, "category": "none"},
-                        ),
-                    ],
-                }
             return _openai_chat_completion(
                 f"chatcmpl_classifier_{len(classifications)}",
                 classifier_message,
@@ -340,7 +330,9 @@ async def test_compatible_openai_deepagent_runs_skill_and_admitted_mcp_with_insp
         {"provider_env": "ok", "model_route": "ok"},
     )
     monkeypatch.setenv("OPENAI_API_KEY", "ambient-key-must-not-win")
-    provider = DeepAgentsProvider(model_route=route, mode="batch", filesystem=TEST_FILESYSTEM)
+    provider = DeepAgentsProvider(
+        model_route=route, mode="batch", filesystem=replace(TEST_FILESYSTEM, skills_dir=tmp_path)
+    )
     try:
         events = [
             event

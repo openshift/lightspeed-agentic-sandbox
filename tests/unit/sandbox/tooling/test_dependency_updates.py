@@ -153,17 +153,17 @@ class DependencyInputTests(unittest.TestCase):
 class BuildDiscoveryTests(unittest.TestCase):
     """Discover only reachable source-build requirements and their dependencies."""
 
-    def test_core_direct_pin_keeps_its_transitive_index_requirements(self):
+    def test_core_index_pin_keeps_its_transitive_index_requirements(self):
         result = resolver._parse_uv_output(
             "earlier==1.0\n"
-            "lightspeed-agent-base @ https://example.test/core.tar.gz\n"
             "    # via sandbox\n"
+            "lightspeed-agent-base==0.1.2\n"
             "provider==2.0\n"
             "    # via lightspeed-agent-base\n"
             "    # from https://pypi.org/simple/\n"
         )
-        assert set(result) == {"earlier", "provider"}
-        assert result["earlier"]["parents"] == []
+        assert set(result) == {"earlier", "lightspeed-agent-base", "provider"}
+        assert result["earlier"]["parents"] == ["sandbox"]
         assert result["provider"] == {
             "version": "2.0",
             "index": "https://pypi.org/simple/",
@@ -267,11 +267,12 @@ class BuildDiscoveryTests(unittest.TestCase):
 class OutputAndCliTests(unittest.TestCase):
     """Publish only compatible selected versions and validate the CLI early."""
 
-    def test_containerfile_installs_prefetched_runtime_pypi_wheels(self):
-        """Install the PyPI-wheel lock alongside the RHOAI and source locks."""
+    def test_containerfile_uses_source_manifest_for_pypi(self):
+        """Install PyPI source pins without a separate PyPI wheel manifest."""
         containerfile = (ROOT / "Containerfile").read_text(encoding="utf-8")
-        assert "requirements.hashes.wheel.pypi.txt" in containerfile
-        assert "-r requirements.hashes.wheel.pypi.txt" in containerfile
+        assert "-r requirements.hashes.source.txt" in containerfile
+        assert "requirements.hashes.wheel.pypi.txt" not in containerfile
+        assert "/deps/generic/lightspeed_agent_base" not in containerfile
 
     def test_cli_requires_package_and_version_together(self):
         """Reject incomplete targeted updates before reading project inputs."""

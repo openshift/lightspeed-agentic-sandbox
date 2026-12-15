@@ -149,10 +149,10 @@ async def test_run_agent_query_with_context(
             self.options: ProviderQueryOptions | None = None
 
         async def streaming_query(
-            self, *, request: ProviderQueryOptions
+            self, *, request: ProviderQueryOptions, streaming: bool = True
         ) -> AsyncIterator[ProviderEvent]:
             self.options = request
-            async for event in super().streaming_query(request=request):
+            async for event in super().streaming_query(request=request, streaming=streaming):
                 yield event
 
     provider = RecordingProvider()
@@ -353,9 +353,9 @@ async def test_run_agent_query_does_not_invent_correlation(span_exporter) -> Non
 async def test_run_agent_query_re_raises_tool_result_safety_failure(span_exporter) -> None:
     class SafetyFailureProvider(MockExecutor):
         async def streaming_query(
-            self, *, request: ProviderQueryOptions
+            self, *, request: ProviderQueryOptions, streaming: bool = True
         ) -> AsyncIterator[ProviderEvent]:
-            del request
+            del request, streaming
             raise ToolResultSafetyInspectionFailed()
             yield  # pragma: no cover
 
@@ -390,9 +390,9 @@ async def test_audit_failure_closes_stream_in_the_consuming_task(
 
     class InterruptedExecutor(MockExecutor):
         async def streaming_query(
-            self, *, request: ProviderQueryOptions
+            self, *, request: ProviderQueryOptions, streaming: bool = True
         ) -> AsyncIterator[ProviderEvent]:
-            del request
+            del request, streaming
             consuming_tasks.append(asyncio.current_task())
             try:
                 yield TextDeltaEvent(text="partial")
@@ -426,9 +426,9 @@ async def test_audit_failure_closes_stream_in_the_consuming_task(
 async def test_run_agent_query_records_exception_type(span_exporter) -> None:
     class FailingProvider(MockExecutor):
         async def streaming_query(
-            self, *, request: ProviderQueryOptions
+            self, *, request: ProviderQueryOptions, streaming: bool = True
         ) -> AsyncIterator[ProviderEvent]:
-            del request
+            del request, streaming
             raise ValueError("provider failure")
             yield  # pragma: no cover
 
@@ -460,9 +460,9 @@ async def test_run_agent_query_timeout_flushes_buffered_reasoning(
 
     class BlockingProvider(MockExecutor):
         async def streaming_query(
-            self, *, request: ProviderQueryOptions
+            self, *, request: ProviderQueryOptions, streaming: bool = True
         ) -> AsyncIterator[ProviderEvent]:
-            del request
+            del request, streaming
             yield ThinkingDeltaEvent(thinking="BUFFERED_ON_TIMEOUT")
             await asyncio.sleep(30)
             yield ResultEvent(text='{"success":true,"summary":"never"}')  # pragma: no cover
@@ -492,9 +492,9 @@ async def test_run_agent_query_exception_flushes_buffered_reasoning(
 
     class FailingProvider(MockExecutor):
         async def streaming_query(
-            self, *, request: ProviderQueryOptions
+            self, *, request: ProviderQueryOptions, streaming: bool = True
         ) -> AsyncIterator[ProviderEvent]:
-            del request
+            del request, streaming
             yield ThinkingDeltaEvent(thinking="BUFFERED_ON_ERROR")
             raise ValueError("provider failure")
             yield  # pragma: no cover
@@ -526,9 +526,9 @@ async def test_run_agent_query_cancellation_closes_spans_without_flush(
 
     class BlockingProvider(MockExecutor):
         async def streaming_query(
-            self, *, request: ProviderQueryOptions
+            self, *, request: ProviderQueryOptions, streaming: bool = True
         ) -> AsyncIterator[ProviderEvent]:
-            del request
+            del request, streaming
             yield ToolCallEvent(name="lookup", input='{"query":"safe"}', call_id="call-1")
             yield ThinkingDeltaEvent(thinking="UNFLUSHED_REASONING")
             yield TextDeltaEvent(text="UNFLUSHED_TEXT")
@@ -588,9 +588,9 @@ async def test_run_agent_query_deadline_during_inspection_is_safety_failure() ->
 
     class BlockedInspectorProvider(MockExecutor):
         async def streaming_query(
-            self, *, request: ProviderQueryOptions
+            self, *, request: ProviderQueryOptions, streaming: bool = True
         ) -> AsyncIterator[ProviderEvent]:
-            del request
+            del request, streaming
             middleware = ToolResultInspectionMiddleware(inspect)
             request = SimpleNamespace(
                 messages=[ToolMessage(content="result", name="execute", tool_call_id="call-1")]
@@ -622,10 +622,10 @@ async def test_run_agent_query_timeout(span_exporter) -> None:
 
     class SlowProvider(MockExecutor):
         async def streaming_query(
-            self, *, request: ProviderQueryOptions
+            self, *, request: ProviderQueryOptions, streaming: bool = True
         ) -> AsyncIterator[ProviderEvent]:
             await asyncio.sleep(2)
-            async for event in super().streaming_query(request=request):
+            async for event in super().streaming_query(request=request, streaming=streaming):
                 yield event
 
     result = await run_observed_query(
@@ -657,8 +657,9 @@ async def test_run_agent_query_timeout_publishes_observed_usage(span_exporter) -
 
     class TimedOutAfterCallProvider(MockExecutor):
         async def streaming_query(
-            self, *, request: ProviderQueryOptions
+            self, *, request: ProviderQueryOptions, streaming: bool = True
         ) -> AsyncIterator[ProviderEvent]:
+            del streaming
             request.usage.on_llm_end(
                 LLMResult(
                     generations=[
@@ -739,8 +740,9 @@ async def test_run_agent_query_empty_response(span_exporter) -> None:
 async def test_run_agent_query_absent_result_event_omits_output(span_exporter) -> None:
     class MissingResultExecutor(MockExecutor):
         async def streaming_query(
-            self, *, request: ProviderQueryOptions
+            self, *, request: ProviderQueryOptions, streaming: bool = True
         ) -> AsyncIterator[ProviderEvent]:
+            del streaming
             assert request.usage is not None
             request.usage.on_llm_end(_observed_usage_result())
             yield TextDeltaEvent(text="partial but not terminal")
@@ -1121,9 +1123,9 @@ async def test_run_agent_query_token_counts_unset_on_timeout() -> None:
 
     class SlowProvider(MockExecutor):
         async def streaming_query(
-            self, *, request: ProviderQueryOptions
+            self, *, request: ProviderQueryOptions, streaming: bool = True
         ) -> AsyncIterator[ProviderEvent]:
-            del request
+            del request, streaming
             await asyncio.sleep(10)
             yield ResultEvent(text="late")
 
@@ -1269,8 +1271,9 @@ async def test_run_agent_query_failure_publishes_observed_usage(
 
     class ObservedUsageThenFailureProvider(MockExecutor):
         async def streaming_query(
-            self, *, request: ProviderQueryOptions
+            self, *, request: ProviderQueryOptions, streaming: bool = True
         ) -> AsyncIterator[ProviderEvent]:
+            del streaming
             request.usage.on_llm_end(_observed_usage_result())
             raise error
             yield  # pragma: no cover
@@ -1313,9 +1316,9 @@ async def test_run_agent_query_failure_without_usage_publishes_no_counters() -> 
 
     class FailureWithoutUsageProvider(MockExecutor):
         async def streaming_query(
-            self, *, request: ProviderQueryOptions
+            self, *, request: ProviderQueryOptions, streaming: bool = True
         ) -> AsyncIterator[ProviderEvent]:
-            del request
+            del request, streaming
             raise RuntimeError("provider failure")
             yield  # pragma: no cover
 
@@ -1346,9 +1349,9 @@ async def test_run_agent_query_omits_unreported_usage_from_the_span(
 
     class FailureWithoutUsageProvider(MockExecutor):
         async def streaming_query(
-            self, *, request: ProviderQueryOptions
+            self, *, request: ProviderQueryOptions, streaming: bool = True
         ) -> AsyncIterator[ProviderEvent]:
-            del request
+            del request, streaming
             raise RuntimeError("provider failure")
             yield  # pragma: no cover
 
