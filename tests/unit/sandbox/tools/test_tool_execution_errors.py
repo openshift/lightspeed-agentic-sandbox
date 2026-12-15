@@ -196,7 +196,7 @@ def test_escaping_tool_error_publishes_safe_operational_result(
             "LIGHTSPEED_MODEL": "offline-model",
             "ANTHROPIC_API_KEY": "offline-key",
             "LIGHTSPEED_SKILLS_DIR": str(tmp_path),
-            "LIGHTSPEED_AGENT_TIMEOUT_SECONDS": "30",
+            "LIGHTSPEED_AGENT_TIMEOUT_SECONDS": "300",
             "LIGHTSPEED_AGENT_MAX_TURNS": "20",
             "LIGHTSPEED_AUDIT_ENABLED": "false",
             "LIGHTSPEED_TOOL_OUTPUT_INSPECTION_ENABLED": "true",

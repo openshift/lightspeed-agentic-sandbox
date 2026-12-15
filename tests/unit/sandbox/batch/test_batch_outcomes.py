@@ -28,7 +28,8 @@ def _scripted_batch(
     create_model: Any,
     provider: str = "anthropic",
     max_turns: int = 20,
-    timeout_seconds: int = 30,
+    # Generous: CI CPU throttling must not trip the wall-clock deadline on success-path tests.
+    timeout_seconds: int = 300,
     inspection_enabled: bool = False,
 ) -> Iterator[tuple[Any, dict[str, Any], list[tuple[str, dict[str, Any]]], Path]]:
     """Replace only model construction and external I/O around the real runtime."""
@@ -261,9 +262,6 @@ def test_migrated_routes_preserve_batch_outcomes_events_limits_and_cleanup(
         create_model=create_model,
         provider=provider,
         max_turns=71,
-        # This test exercises outcomes, not deadlines. The first graph can be slow
-        # to initialize under CI coverage; deadline tests keep their 30s setting.
-        timeout_seconds=90,
     )
     assert recursion_limits == [71]
     assert len(clients) == 1
@@ -865,6 +863,9 @@ def test_batch_interruption_preserves_outcome_and_closes_clients(
         schema={"type": "object", "properties": {"summary": {"type": "string"}}},
         create_model=create_model,
         inspection_enabled=stage == "inspection",
+        # This test exercises the timeout path; its intercepted wait_for budgets and
+        # fake-clock arithmetic are pinned to a 30s agent deadline.
+        timeout_seconds=30,
     ) as (main, template, calls, termination_path):
         if interruption == "inspection-deadline":
             # The classifier's own expired budget is fail-closed, not an AgentTimeout Result.

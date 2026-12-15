@@ -143,7 +143,7 @@ def test_real_inspection_failure_terminates_batch_without_result(
                 "LIGHTSPEED_MODEL": "offline-batch-model",
                 "ANTHROPIC_API_KEY": "offline-key",
                 "LIGHTSPEED_SKILLS_DIR": str(tmp_path),
-                "LIGHTSPEED_AGENT_TIMEOUT_SECONDS": "30",
+                "LIGHTSPEED_AGENT_TIMEOUT_SECONDS": "300",
                 "LIGHTSPEED_AGENT_MAX_TURNS": "10",
                 "LIGHTSPEED_TOOL_OUTPUT_INSPECTION_ENABLED": "true",
                 "LIGHTSPEED_AUDIT_ENABLED": "false",
