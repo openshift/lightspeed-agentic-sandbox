@@ -210,6 +210,7 @@ async def _batch() -> None:
 
         admitted_mcp_servers = await discover_and_admit_mcp_servers(mcp_servers)
         provider_mcp_servers, mcp_policies = split_admitted_mcp_servers(admitted_mcp_servers)
+        skills_dir = os.environ.get("LIGHTSPEED_SKILLS_DIR", DEFAULT_SKILLS_DIR)
         executor = AgentExecutor(
             model_route=model_route,
             mode="batch",
@@ -217,13 +218,13 @@ async def _batch() -> None:
                 startup_input_dir=Path(INPUT_DIR),
                 artifacts_dir=Path(os.environ.get("HOME", "/home/agent")) / ".deepagents",
                 inherit_shell_env=True,
+                skills_dir=Path(skills_dir),
             ),
             tool_output_redaction_enabled=tool_output_redaction_enabled,
         )
         model = model_route.model
         audit_enabled = os.environ.get("LIGHTSPEED_AUDIT_ENABLED", "").strip().lower() == "true"
         capture_content = _resolve_capture_content(audit_enabled)
-        skills_dir = os.environ.get("LIGHTSPEED_SKILLS_DIR", DEFAULT_SKILLS_DIR)
 
         logger.info(
             "provider=%s model=%s audit=%s capture_content=%s",

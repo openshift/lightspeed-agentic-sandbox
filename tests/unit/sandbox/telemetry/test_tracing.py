@@ -255,7 +255,7 @@ class TestInitTracer:
     def test_logging_handler_attached_when_endpoint_set(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        from opentelemetry.sdk._logs import LoggingHandler
+        from opentelemetry.instrumentation.logging.handler import LoggingHandler
 
         monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://localhost:4317")
         init_tracer()
@@ -704,7 +704,11 @@ def test_init_tracer_filters_adk_spans_from_exporters_and_preserves_native_logs(
     filtered_exporter.shutdown()
     assert mixed_exporter.shutdown_count == 1
 
-    logs = log_exporter.get_finished_logs()
+    logs = [
+        log
+        for log in log_exporter.get_finished_logs()
+        if log.instrumentation_scope.name == "lightspeed_agent_core.telemetry.audit"
+    ]
     assert len(logs) == 1
     record = logs[0].log_record
     assert record.attributes["event"] == "gen_ai.choice"

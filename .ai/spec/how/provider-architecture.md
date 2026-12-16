@@ -34,5 +34,12 @@ configuration rather than independent CA arguments.
 - **RPM regeneration:** `make rpm-lockfile` runs `scripts/generate-rpm-lock.sh`, reading the base image from `.konflux/build.args`, packages from `.konflux/rpms.in.yaml`, and subscribed RHEL/RHEL AI repositories from `.konflux/redhat.repo`; it writes `.konflux/rpms.lock.yaml`. It requires Podman or Docker and Red Hat subscription credentials (`ACTIVATION_KEY`, `ORG_ID`).
 - **Dependency upgrades and verification:** `make bump` refreshes `uv.lock` and regenerates Konflux requirements together; `make bump PKG=<name> VERSION=<minimum>` targets a single package. `make verify-hermetic-requirements` checks runtime package coverage against `uv.lock`, accounting for explicit platform/graph and build-only exceptions. Missing packages, stale allowlist entries, and orphans fail; version skew for either RHOAI or PyPI is nonfatal.
 
-The core sdist is prefetched separately as a generic artifact, pinned in
-`artifacts.lock.yaml`, and installed from local files in the hermetic build.
+Hermeto prefetches the core PyPI sdist through
+`.konflux/requirements.hashes.source.txt`. Its version and SHA-256 must match
+`uv.lock`, and the hermetic build installs it with the other Python packages.
+Builder-only Rust and LLVM RPMs are pinned separately in
+`.konflux/rust/rpms.lock.yaml`. Both pipelines prefetch them as RPMs. The
+hermetic runtime explicitly excludes the UBI AppStream repository from DNF
+installs and updates. The builder verifies the Red Hat signatures and extracts
+the toolchain under `/opt/rust` so it does not replace RHOAI's system LLVM or
+enter the runtime image.

@@ -113,6 +113,7 @@ class TestBatchMain:
         assert filesystem.startup_input_dir == Path(INPUT_DIR)
         assert filesystem.artifacts_dir == Path("/home/agent/.deepagents")
         assert filesystem.inherit_shell_env is True
+        assert filesystem.skills_dir == Path("/app/skills")
         assert create.call_args.kwargs["tool_output_redaction_enabled"] is False
         assert ready.call_args.args[1] is create.call_args.kwargs["model_route"]
         query.assert_awaited_once()

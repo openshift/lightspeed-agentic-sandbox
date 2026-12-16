@@ -1170,13 +1170,7 @@ def _parse_uv_output(compiled: str) -> dict[str, dict[str, Any]]:
 
         if not line.startswith("#") and " @ " in line:
             name = normalize_name(line.split(" @ ", 1)[0])
-            if name != "lightspeed-agent-base":
-                raise ValueError(f"No Hermeto prefetch rule for direct requirement: {name}")
-            # Hermeto fetches core via artifacts.lock.yaml. uv has already
-            # resolved its dependencies; keep their index pins below.
-            current_package = None
-            in_via = False
-            continue
+            raise ValueError(f"No Hermeto prefetch rule for direct requirement: {name}")
 
         m = _UV_COMPILED_RE.match(line)
         if m and not line.startswith("#"):

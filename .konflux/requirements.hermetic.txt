@@ -1,7 +1,7 @@
 --index-url https://packages.redhat.com/api/pypi/public-rhai/rhoai/3.5/cpu-ubi9/simple/
-maturin==1.15.0 \
-    --hash=sha256:52eb3e4eb6af2d83e5ff4a856714b4d661eb49b937aa97cb995ab30c86435bb0 \
-    --hash=sha256:8de7fc210b6949ed7ef3e60f31d71945d89c95d0a3695f2449521270dc591cf2
+maturin==1.16.0 \
+    --hash=sha256:41253aea257ade25c63cadac784185d7bfdd8b826a81a1effff7a4ffe1d7c413 \
+    --hash=sha256:bb5ba82609bf43604b662bf777d23ee0d6a7b9d2d4696a736b5df9c6575fd566
 nh3==0.3.6 \
     --hash=sha256:23ef1e4c97b90d7eb87f665f953be41a410dcc9a5be17513f65a2bcd5bd6613f \
     --hash=sha256:ab3e567f4866cad347e56bdf2c414f3e01789ae6fc50a3b4da39fd3338c5e549

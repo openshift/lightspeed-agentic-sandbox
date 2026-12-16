@@ -11,35 +11,47 @@ import tomllib
 from pathlib import Path
 from urllib.request import urlopen
 
-import yaml
+CORE_REQUIREMENTS = Path(".konflux/requirements.hashes.source.txt")
+CORE_REQUIREMENT = re.compile(
+    r"^lightspeed-agent-base==([^\s]+) \\\n +--hash=(sha256:[0-9a-f]{64})$", re.MULTILINE
+)
 
 
-def core_pin() -> tuple[str, str, str]:
+def locked_core_pin() -> tuple[str, str, str]:
+    """Read the verified-format PyPI sdist coordinates from uv.lock."""
     lock = tomllib.loads(Path("uv.lock").read_text(encoding="utf-8"))
     (core,) = (package for package in lock["package"] if package["name"] == "lightspeed-agent-base")
     version = core["version"]
     if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
         raise SystemExit("Expected a stable core version")
     filename = f"lightspeed_agent_base-{version}.tar.gz"
-    url = (
-        "https://github.com/openshift/lightspeed-agent-base/releases/download/"
-        f"v{version}/{filename}"
-    )
-    if core["source"].get("url") != url:
-        raise SystemExit("Expected a versioned upstream core release URL in uv.lock")
+    url = core["sdist"]["url"]
+    if core["source"].get("registry") != "https://pypi.org/simple" or not re.fullmatch(
+        rf"https://files\.pythonhosted\.org/packages/[0-9a-f/]+/{re.escape(filename)}", url
+    ):
+        raise SystemExit("Expected a PyPI core sdist URL in uv.lock")
     digest = core["sdist"]["hash"]
     if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
         raise SystemExit("Invalid core SHA-256 in uv.lock")
-    manifest = yaml.safe_load(Path("artifacts.lock.yaml").read_text(encoding="utf-8"))
-    candidates = [
-        entry
-        for entry in manifest["artifacts"]
-        if entry.get("filename", "").startswith("lightspeed_agent_base-")
-    ]
-    if candidates != [{"download_url": url, "checksum": digest, "filename": filename}]:
-        raise SystemExit(
-            "Expected exactly one Hermeto core artifact matching the lock URL, hash, and filename"
+    return url, digest, filename
+
+
+def core_pin(*, sync: bool = False) -> tuple[str, str, str]:
+    url, digest, filename = locked_core_pin()
+    version = filename.removeprefix("lightspeed_agent_base-").removesuffix(".tar.gz")
+    requirements = CORE_REQUIREMENTS.read_text(encoding="utf-8")
+    pins = list(CORE_REQUIREMENT.finditer(requirements))
+    if len(pins) != 1 or len(re.findall(r"^lightspeed-agent-base==", requirements, re.M)) != 1:
+        raise SystemExit("Expected exactly one hashed core pin in Hermeto source requirements")
+    pin = pins[0]
+    if sync:
+        replacement = f"lightspeed-agent-base=={version} \\\n    --hash={digest}"
+        CORE_REQUIREMENTS.write_text(
+            requirements[: pin.start()] + replacement + requirements[pin.end() :],
+            encoding="utf-8",
         )
+    elif pin.groups() != (version, digest):
+        raise SystemExit("Hermeto core source pin does not match uv.lock")
     return url, digest, filename
 
 
@@ -64,8 +76,14 @@ def check_release(archive: Path) -> None:
 
 def main() -> int:
     args = sys.argv[1:]
+    if args == ["--print-lock-pin"]:
+        print(*locked_core_pin())
+        return 0
     if len(args) == 2 and args[0] == "--check-release":
         check_release(Path(args[1]))
+        return 0
+    if args == ["--sync-hermetic-pin"]:
+        core_pin(sync=True)
         return 0
     url, digest, filename = core_pin()
     if args[:1] == ["--check"]:

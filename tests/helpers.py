@@ -14,7 +14,7 @@ from typing import Any
 import grpc
 import pytest
 from opentelemetry import trace
-from opentelemetry._logs import _internal as log_globals
+from opentelemetry.logs import _internal as log_globals
 from opentelemetry.proto.collector.logs.v1.logs_service_pb2 import ExportLogsServiceResponse
 from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
     ExportTraceServiceRequest,

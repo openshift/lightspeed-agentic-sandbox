@@ -407,8 +407,8 @@ async def test_native_source_evidence_is_independent_of_inspection_admission(
     events: list[Any] = []
 
     class ObservedExecutor(AgentExecutor):
-        async def streaming_query(self, *, request: Any) -> Any:
-            async for event in super().streaming_query(request=request):
+        async def streaming_query(self, *, request: Any, streaming: bool = True) -> Any:
+            async for event in super().streaming_query(request=request, streaming=streaming):
                 events.append(event)
                 yield event
 

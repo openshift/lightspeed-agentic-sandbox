@@ -103,25 +103,25 @@ update-core: ## Pin a published agent-base release (VERSION=x.y.z)
 	@set -eu; \
 	version="$${CORE_VERSION:-}"; \
 	printf '%s\n' "$$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$$' || { echo 'Usage: make update-core VERSION=x.y.z' >&2; exit 2; }; \
-	file="lightspeed_agent_base-$$version.tar.gz"; \
-	url="https://github.com/openshift/lightspeed-agent-base/releases/download/v$$version/$$file"; \
 	tmp=$$(mktemp -d); \
 	trap 'rm -rf "$$tmp"' EXIT; \
+	cp pyproject.toml uv.lock .konflux/requirements.hashes.source.txt "$$tmp/"; \
+	trap 'rc=$$?; if [ "$$rc" -ne 0 ]; then cp "$$tmp/pyproject.toml" "$$tmp/uv.lock" .; cp "$$tmp/requirements.hashes.source.txt" .konflux/; fi; rm -rf "$$tmp"; exit "$$rc"' EXIT; \
+	CORE_VERSION="$$version" perl -0pi -e 'my $$n = s{(?<=lightspeed-agent-base==)[0-9]+\.[0-9]+\.[0-9]+(?=")}{$$ENV{CORE_VERSION}}g; die qq(Expected one core dependency\n) unless $$n == 1' pyproject.toml; \
+	$(UV) lock; \
+	pin=$$($(UV) run --locked python tests/run_with_core.py --print-lock-pin); \
+	set -- $$pin; \
+	[ "$$#" -eq 3 ]; url="$$1"; digest="$$2"; file="$$3"; \
 	curl -fsSL "$$url" -o "$$tmp/$$file"; \
-	curl -fsSL "$$url.sha256" -o "$$tmp/$$file.sha256"; \
 	if command -v sha256sum >/dev/null 2>&1; then \
 		hash=$$(sha256sum "$$tmp/$$file"); \
 	else \
 		hash=$$(shasum -a 256 "$$tmp/$$file"); \
 	fi; \
 	hash=$${hash%% *}; \
-	[ "$$(cat "$$tmp/$$file.sha256")" = "$$hash  $$file" ] || { echo 'Core release checksum mismatch' >&2; exit 1; }; \
+	[ "sha256:$$hash" = "$$digest" ] || { echo 'Core release checksum mismatch' >&2; exit 1; }; \
 	$(UV) run --locked python tests/run_with_core.py --check-release "$$tmp/$$file"; \
-	cp pyproject.toml uv.lock artifacts.lock.yaml "$$tmp/"; \
-	trap 'rc=$$?; if [ "$$rc" -ne 0 ]; then cp "$$tmp/pyproject.toml" "$$tmp/uv.lock" "$$tmp/artifacts.lock.yaml" .; fi; rm -rf "$$tmp"; exit "$$rc"' EXIT; \
-	CORE_URL="$$url" CORE_HASH="sha256:$$hash" CORE_FILE="$$file" perl -0pi -e 'my $$n = s{(?<=lightspeed-agent-base \@ )https://[^"\s]+}{$$ENV{CORE_URL}}g; die qq(Expected one core dependency\n) unless $$n == 1' pyproject.toml; \
-	CORE_URL="$$url" CORE_HASH="sha256:$$hash" CORE_FILE="$$file" perl -0pi -e 'my $$n = s{(download_url: ")https://github\.com/openshift/lightspeed-agent-base/[^"\n]+("\n\s+checksum: ")sha256:[a-f0-9]{64}("\n\s+filename: ")lightspeed_agent_base-[^"\n]+}{$${1}$$ENV{CORE_URL}$${2}$$ENV{CORE_HASH}$${3}$$ENV{CORE_FILE}}g; die qq(Expected one core artifact\n) unless $$n == 1' artifacts.lock.yaml; \
-	$(UV) lock; \
+	$(UV) run --locked python tests/run_with_core.py --sync-hermetic-pin; \
 	$(UV) run --locked python tests/run_with_core.py --check "$$version"; \
 	$(MAKE) verify-hermetic-requirements; \
 	$(MAKE) test

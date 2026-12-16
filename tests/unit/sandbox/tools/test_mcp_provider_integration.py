@@ -1,11 +1,13 @@
 """Integration of sandbox MCP admission with shared provider execution."""
 
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
 from lightspeed_agent_core.execution_types import ToolResultEvent
+from tests.helpers import TEST_FILESYSTEM
 from tests.unit.execution.test_deepagents import (
     _base_options,
     _capturing_fake_chat_model,
@@ -59,7 +61,9 @@ async def test_mcp_admission_preserves_native_skill_reads_when_remote_name_colli
             AIMessage(content="Done."),
         ]
     )
-    provider = _real_deepagents_provider(monkeypatch, model)
+    provider = _real_deepagents_provider(
+        monkeypatch, model, filesystem=replace(TEST_FILESYSTEM, skills_dir=tmp_path)
+    )
     with (
         patch("langchain_mcp_adapters.client.MultiServerMCPClient", return_value=client),
         patch(

@@ -153,22 +153,28 @@ class DependencyInputTests(unittest.TestCase):
 class BuildDiscoveryTests(unittest.TestCase):
     """Discover only reachable source-build requirements and their dependencies."""
 
-    def test_core_direct_pin_keeps_its_transitive_index_requirements(self):
+    def test_core_index_pin_keeps_its_transitive_index_requirements(self):
         result = resolver._parse_uv_output(
-            "earlier==1.0\n"
-            "lightspeed-agent-base @ https://example.test/core.tar.gz\n"
-            "    # via sandbox\n"
+            "lightspeed-agent-base==0.1.0\n"
+            "    # from https://pypi.org/simple/\n"
             "provider==2.0\n"
             "    # via lightspeed-agent-base\n"
             "    # from https://pypi.org/simple/\n"
         )
-        assert set(result) == {"earlier", "provider"}
-        assert result["earlier"]["parents"] == []
+        assert result["lightspeed-agent-base"] == {
+            "version": "0.1.0",
+            "index": "https://pypi.org/simple/",
+            "parents": [],
+        }
         assert result["provider"] == {
             "version": "2.0",
             "index": "https://pypi.org/simple/",
             "parents": ["lightspeed-agent-base"],
         }
+
+    def test_core_direct_url_is_rejected(self):
+        with pytest.raises(ValueError, match="No Hermeto prefetch rule for direct requirement"):
+            resolver._parse_uv_output("lightspeed-agent-base @ https://example.test/core.tar.gz\n")
 
     def test_dependency_annotations_include_multiple_parents(self):
         """Read the dependency graph emitted by the forked compiler."""

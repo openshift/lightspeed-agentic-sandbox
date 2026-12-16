@@ -33,7 +33,25 @@ COPY .konflux/requirements.hashes.*.txt .konflux/requirements.hermetic.txt ./
 # The sed strips --index-url lines because uv rejects multiple index URLs
 # when using --no-index --find-links.
 ARG HERMETIC_BUILD=false
+ENV MATURIN_NO_INSTALL_RUST=1
+
+# Keep UBI's build-only Rust and LLVM separate from RHOAI's system LLVM.
+# Hermeto verifies the RPM lockfile checksums; also verify Red Hat signatures.
 RUN if [ "${HERMETIC_BUILD}" = "true" ]; then \
+        set -e; set -o pipefail; \
+        rpm_dir="/cachi2/output/deps/rpm/$(uname -m)/ubi-9-appstream-rpms"; \
+        mkdir -p /opt/rust; \
+        rpmkeys --import /etc/pki/rpm-gpg/RPM-GPG-KEY-redhat-release; \
+        for package in "$rpm_dir"/*.rpm; do \
+            rpmkeys --checksig "$package"; \
+            rpm2cpio "$package" | (cd /opt/rust && cpio --quiet -idm); \
+        done; \
+    fi
+
+RUN if [ "${HERMETIC_BUILD}" = "true" ]; then \
+        export PATH="/opt/rust/usr/bin:$PATH" && \
+        export LD_LIBRARY_PATH="/opt/rust/usr/lib64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" && \
+        rustc --version && cargo --version && \
         pip3.12 install --no-cache-dir --no-index --find-links ${PIP_FIND_LINKS} uv && \
         uv venv && \
         for f in requirements.hashes.wheel.txt requirements.hashes.source.txt requirements.hashes.wheel.pypi.txt; do \
@@ -44,9 +62,6 @@ RUN if [ "${HERMETIC_BUILD}" = "true" ]; then \
             -r requirements.hashes.wheel.txt \
             -r requirements.hashes.source.txt \
             -r requirements.hashes.wheel.pypi.txt && \
-        uv pip install --python .venv/bin/python --offline --no-cache --no-index \
-            --find-links ${PIP_FIND_LINKS} --no-deps \
-            /cachi2/output/deps/generic/lightspeed_agent_base-*.tar.gz && \
         uv pip check --python .venv/bin/python; \
     else \
         pip3.12 install --no-cache-dir uv && \
@@ -70,6 +85,7 @@ FROM ${RUNTIME_BASE_IMAGE}
 
 ARG BUILD_VERSION=unknown
 ARG RUNTIME_DNF_COMMAND=microdnf
+ARG RUNTIME_DNF_REPO_OPTION=
 
 ENV LIGHTSPEED_BUILD_VERSION=${BUILD_VERSION}
 LABEL org.opencontainers.image.revision=${BUILD_VERSION}
@@ -81,9 +97,9 @@ WORKDIR /app
 # Split into functional groups for readability.
 
 # Agent runtime requirements
-RUN ${RUNTIME_DNF_COMMAND} install -y --nodocs \
+RUN ${RUNTIME_DNF_COMMAND} ${RUNTIME_DNF_REPO_OPTION:+"$RUNTIME_DNF_REPO_OPTION"} install -y --nodocs \
     bash git wget jq \
-    && ${RUNTIME_DNF_COMMAND} update -y --nodocs \
+    && ${RUNTIME_DNF_COMMAND} ${RUNTIME_DNF_REPO_OPTION:+"$RUNTIME_DNF_REPO_OPTION"} update -y --nodocs \
     && ${RUNTIME_DNF_COMMAND} clean all
 
 # SRE debugging toolkit
@@ -91,12 +107,12 @@ RUN ${RUNTIME_DNF_COMMAND} install -y --nodocs \
 # available in the UBI9 subset repos used by ci-operator builds (OpenShift CI).
 # Konflux hermetic builds pre-fetch it via the RPM lockfile so the production
 # image still includes tcpdump.
-RUN ${RUNTIME_DNF_COMMAND} install -y --nodocs \
+RUN ${RUNTIME_DNF_COMMAND} ${RUNTIME_DNF_REPO_OPTION:+"$RUNTIME_DNF_REPO_OPTION"} install -y --nodocs \
     procps-ng iproute bind-utils net-tools openssl \
     lsof strace \
     less vim-minimal findutils file diffutils \
     skopeo unzip tar gzip \
-    && (${RUNTIME_DNF_COMMAND} install -y --nodocs tcpdump || true) \
+    && (${RUNTIME_DNF_COMMAND} ${RUNTIME_DNF_REPO_OPTION:+"$RUNTIME_DNF_REPO_OPTION"} install -y --nodocs tcpdump || true) \
     && ${RUNTIME_DNF_COMMAND} clean all
 
 # Copy Python site-packages from builder

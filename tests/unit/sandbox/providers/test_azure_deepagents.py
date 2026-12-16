@@ -399,7 +399,9 @@ async def test_azure_route_runs_native_skill_shell_mcp_inspection_and_shaping(
         return reply(body, "answer", "azure-shell-sentinel and azure-mcp-sentinel")
 
     azure_http.model_handler = respond
-    provider = DeepAgentsProvider(model_route=route, mode="batch", filesystem=TEST_FILESYSTEM)
+    provider = DeepAgentsProvider(
+        model_route=route, mode="batch", filesystem=replace(TEST_FILESYSTEM, skills_dir=tmp_path)
+    )
     events: list[Any] = []
     options = ProviderQueryOptions(
         prompt="Use the Azure workflow skill and report both sentinels.",
