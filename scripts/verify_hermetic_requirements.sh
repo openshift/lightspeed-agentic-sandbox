@@ -5,7 +5,6 @@ set -euo pipefail
 
 SOURCE_HASH_FILE=".konflux/requirements.hashes.source.txt"
 WHEEL_HASH_FILE=".konflux/requirements.hashes.wheel.txt"
-WHEEL_PYPI_HASH_FILE=".konflux/requirements.hashes.wheel.pypi.txt"
 
 # Packages in uv.lock runtime that are legitimately absent from Linux hash files.
 # Keep this list minimal — a growing allowlist is a red flag.
@@ -34,24 +33,22 @@ normalize_pinned() {
 # --- Export runtime deps from uv.lock (with same extras as Konflux) ---
 log "Exporting runtime dependencies from uv.lock"
 UV_RAW=$(uv export --locked --no-dev --extra all --no-editable --no-header --no-annotate --format requirements.txt)
-# Core is prefetched as a generic artifact, not resolved from an index.
 uv run --locked python tests/run_with_core.py --check
-UV_INDEX_RAW=$(grep -v '^lightspeed-agent-base @ ' <<< "$UV_RAW")
-UV_PKGS=$(echo "$UV_INDEX_RAW" | grep -E '^[a-zA-Z0-9]' | normalize_names)
-UV_PINNED=$(echo "$UV_INDEX_RAW" | normalize_pinned)
+UV_PKGS=$(echo "$UV_RAW" | grep -E '^[a-zA-Z0-9]' | normalize_names)
+UV_PINNED=$(echo "$UV_RAW" | normalize_pinned)
 UV_COUNT=$(echo "$UV_PKGS" | wc -l | tr -d ' ')
 
 # --- Validate hash files exist ---
-for hash_file in "$SOURCE_HASH_FILE" "$WHEEL_HASH_FILE" "$WHEEL_PYPI_HASH_FILE"; do
+for hash_file in "$SOURCE_HASH_FILE" "$WHEEL_HASH_FILE"; do
     if [[ ! -r "$hash_file" ]]; then
         echo "ERROR: required hash file is missing or unreadable: $hash_file" >&2
         exit 1
     fi
 done
 
-# --- Extract packages from all three hash files ---
+# --- Extract packages from both hash files ---
 log "Parsing hash files"
-HASH_RAW=$({ cat "$SOURCE_HASH_FILE"; cat "$WHEEL_HASH_FILE"; cat "$WHEEL_PYPI_HASH_FILE"; })
+HASH_RAW=$({ cat "$SOURCE_HASH_FILE"; cat "$WHEEL_HASH_FILE"; })
 HASH_PKGS=$(echo "$HASH_RAW" | grep -E '^[a-zA-Z0-9]' | normalize_names)
 HASH_PINNED=$(echo "$HASH_RAW" | normalize_pinned)
 HASH_COUNT=$(echo "$HASH_PKGS" | grep -c . || true)
@@ -59,7 +56,7 @@ HASH_COUNT=$(echo "$HASH_PKGS" | grep -c . || true)
 # Per-source pinned versions for tiered version checking:
 # The resolver selects versions from RHOAI and PyPI independently of uv.lock.
 # Report version skew for both sources; package coverage remains mandatory.
-PYPI_PINNED=$({ cat "$SOURCE_HASH_FILE"; cat "$WHEEL_PYPI_HASH_FILE"; } | normalize_pinned)
+PYPI_PINNED=$({ cat "$SOURCE_HASH_FILE"; } | normalize_pinned)
 RHOAI_PINNED=$(cat "$WHEEL_HASH_FILE" | normalize_pinned)
 
 # --- Build allowlist set ---
@@ -94,7 +91,7 @@ ORPHANS=$(comm -23 <(echo "$HASH_PKGS") <(echo "$UV_PKGS") \
 ORPHAN_COUNT=$(echo "$ORPHANS" | grep -c . || true)
 
 # --- Check for version mismatches (split by source) ---
-# PyPI packages (source.txt + wheel.pypi.txt) may differ from uv.lock → WARNING
+# PyPI packages (source.txt) may differ from uv.lock → WARNING
 PYPI_MISMATCHED=""
 while IFS=$'\t' read -r name uv_ver; do
     hash_versions=$(awk -F'\t' -v n="$name" '$1 == n {print $2}' <<< "$PYPI_PINNED" | paste -sd, -)

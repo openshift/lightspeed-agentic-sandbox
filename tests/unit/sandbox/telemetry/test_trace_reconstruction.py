@@ -373,8 +373,10 @@ async def test_inspection_rejection_retains_exported_source_but_suppresses_resul
     events: list[Any] = []
 
     class ObservedExecutor(AgentExecutor):
-        async def streaming_query(self, *, request: ProviderQueryOptions) -> Any:
-            async for event in super().streaming_query(request=request):
+        async def streaming_query(
+            self, *, request: ProviderQueryOptions, streaming: bool = True
+        ) -> Any:
+            async for event in super().streaming_query(request=request, streaming=streaming):
                 events.append(event)
                 yield event
 
@@ -660,8 +662,8 @@ async def test_interrupted_run_retains_only_observed_exported_evidence(
     events: list[Any] = []
 
     class ObservedExecutor(AgentExecutor):
-        async def streaming_query(self, *, request: Any) -> Any:
-            async for event in super().streaming_query(request=request):
+        async def streaming_query(self, *, request: Any, streaming: bool = True) -> Any:
+            async for event in super().streaming_query(request=request, streaming=streaming):
                 events.append(event)
                 yield event
 
@@ -696,10 +698,8 @@ async def test_interrupted_run_retains_only_observed_exported_evidence(
     assert unwound.is_set()
     assert not models
     assert not any(event.type in ("result", "tool_result") for event in events)
-    if partial:
-        assert any(
-            event.type == "text_delta" and event.text == "partial answer" for event in events
-        )
+    # Batch uses ainvoke and does not expose partial model deltas.
+    assert not any(event.type == "text_delta" for event in events)
     spans = wire_trace()
     root = invocation(spans)
     assert root.status.code == Status.STATUS_CODE_ERROR
@@ -892,8 +892,8 @@ async def test_concurrent_tool_results_join_by_call_id_not_completion_order(
     )
 
     class ObservedExecutor(AgentExecutor):
-        async def streaming_query(self, *, request: Any) -> Any:
-            async for event in super().streaming_query(request=request):
+        async def streaming_query(self, *, request: Any, streaming: bool = True) -> Any:
+            async for event in super().streaming_query(request=request, streaming=streaming):
                 if event.type == "tool_result" and event.call_id == "call-fast":
                     fast_admitted.set()
                 yield event

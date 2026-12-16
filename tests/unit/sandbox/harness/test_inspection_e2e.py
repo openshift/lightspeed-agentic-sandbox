@@ -443,8 +443,8 @@ def test_azure_auth_evidence_matches_real_batch_startup_logging(
     else:
         env["AZURE_OPENAI_API_KEY"] = PRIVATE_PAYLOAD
 
-    async def streaming_query(_executor: Any, *, request: Any):
-        del request
+    async def streaming_query(_executor: Any, *, request: Any, streaming: bool = True):
+        del request, streaming
         # An auth-looking line from model/tool execution must not count as startup.
         config.logger.info(
             "Azure credential resolution: "

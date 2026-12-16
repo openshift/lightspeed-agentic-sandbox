@@ -16,6 +16,9 @@ ARG BUILDER_BASE_IMAGE=registry.redhat.io/ubi9/python-312:latest
 ARG RUNTIME_BASE_IMAGE=registry.redhat.io/ubi9/python-312-minimal:latest
 ARG RUNTIME_DNF_COMMAND=microdnf
 
+# Build-only toolchain for Rust-backed Python source distributions.
+FROM registry.redhat.io/rust-builder-image/rust-rhel9:1.99.1@sha256:064c6dba006564ec348e5e2bf77da09992721e3e9c3406d14db4486e35f379cd AS rust-toolchain
+
 # ---------------------------------------------------------------------------
 # Builder stage: install Python deps from prefetched requirements
 # ---------------------------------------------------------------------------
@@ -33,20 +36,22 @@ COPY .konflux/requirements.hashes.*.txt .konflux/requirements.hermetic.txt ./
 # The sed strips --index-url lines because uv rejects multiple index URLs
 # when using --no-index --find-links.
 ARG HERMETIC_BUILD=false
+ENV MATURIN_NO_INSTALL_RUST=1
+
+# The RHEL 9.6 EUS toolchain cannot build the Rust 2024 meteorjson sdist.
+COPY --from=rust-toolchain /usr/local/share/rust/ /usr/local/share/rust/
+ENV PATH="/usr/local/share/rust/bin:${PATH}"
+
 RUN if [ "${HERMETIC_BUILD}" = "true" ]; then \
         pip3.12 install --no-cache-dir --no-index --find-links ${PIP_FIND_LINKS} uv && \
         uv venv && \
-        for f in requirements.hashes.wheel.txt requirements.hashes.source.txt requirements.hashes.wheel.pypi.txt; do \
+        for f in requirements.hashes.wheel.txt requirements.hashes.source.txt; do \
             sed -i '/^--index-url /d' "$f"; \
         done && \
         uv pip install --python .venv/bin/python --no-cache --no-index \
             --find-links ${PIP_FIND_LINKS} --no-deps \
             -r requirements.hashes.wheel.txt \
-            -r requirements.hashes.source.txt \
-            -r requirements.hashes.wheel.pypi.txt && \
-        uv pip install --python .venv/bin/python --offline --no-cache --no-index \
-            --find-links ${PIP_FIND_LINKS} --no-deps \
-            /cachi2/output/deps/generic/lightspeed_agent_base-*.tar.gz && \
+            -r requirements.hashes.source.txt && \
         uv pip check --python .venv/bin/python; \
     else \
         pip3.12 install --no-cache-dir uv && \
