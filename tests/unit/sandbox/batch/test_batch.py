@@ -771,7 +771,7 @@ class TestBatchMain:
             assert "missing or invalid name" in write_log.call_args.args[0]
             exit_mock.assert_called_once_with(1)
 
-    def test_publish_failure_writes_termination_log(self) -> None:
+    def test_publish_failure_writes_termination_log(self, caplog: pytest.LogCaptureFixture) -> None:
         from lightspeed_agentic.publish_results.publish import PublishError
 
         with (
@@ -793,7 +793,7 @@ class TestBatchMain:
                         return_value=ResultEvent(text='{"success": true, "summary": "ok"}')
                     )
                 ),
-            ),
+            ) as executor,
             patch(
                 "lightspeed_agentic.batch.publish_agent_result",
                 side_effect=PublishError("create failed"),
@@ -808,5 +808,8 @@ class TestBatchMain:
 
             main()
 
+            executor.return_value.batch_query.assert_awaited_once()
+            assert "batch result publication failed: create failed" in caplog.text
+            assert "batch execution failed" not in caplog.text
             write_log.assert_called_once_with("create failed")
             exit_mock.assert_called_once_with(1)

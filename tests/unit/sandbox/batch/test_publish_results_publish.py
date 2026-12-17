@@ -95,7 +95,8 @@ class TestPublishResultCR:
             reason="AlreadyExists",
         )
         api.get_namespaced_custom_object.return_value = {
-            "metadata": {"resourceVersion": "67890"},
+            **_TEMPLATE,
+            "metadata": {**_TEMPLATE["metadata"], "resourceVersion": "67890"},
         }
 
         publish_result_cr(_TEMPLATE, _STATUS, api=api)
@@ -119,6 +120,45 @@ class TestPublishResultCR:
             },
             _request_timeout=K8S_REQUEST_TIMEOUT,
         )
+
+    @pytest.mark.parametrize(
+        ("kind", "run_name"), [("ExecutionResult", "run"), ("AnalysisResult", "other")]
+    )
+    def test_create_conflict_does_not_update_mismatched_result(
+        self, kind: str, run_name: str
+    ) -> None:
+        api = _api()
+        api.create_namespaced_custom_object.side_effect = ApiException(status=409)
+        api.get_namespaced_custom_object.return_value = {
+            **_TEMPLATE,
+            "kind": kind,
+            "metadata": {**_TEMPLATE["metadata"], "resourceVersion": "67890"},
+            "spec": {"agenticRunName": run_name},
+        }
+        with pytest.raises(PublishError, match="could not confirm"):
+            publish_result_cr(_TEMPLATE, _STATUS, api=api)
+        api.replace_namespaced_custom_object_status.assert_not_called()
+
+    def test_create_conflict_rejects_recreated_run_with_same_name(self) -> None:
+        owner = {"kind": "AgenticRun", "name": "run", "uid": "current"}
+        template = {
+            **_TEMPLATE,
+            "metadata": {**_TEMPLATE["metadata"], "ownerReferences": [owner]},
+        }
+        api = _api()
+        api.create_namespaced_custom_object.side_effect = ApiException(status=409)
+        api.get_namespaced_custom_object.return_value = {
+            **template,
+            "metadata": {
+                **template["metadata"],
+                "resourceVersion": "67890",
+                "ownerReferences": [{**owner, "uid": "previous"}],
+            },
+        }
+        with pytest.raises(PublishError, match="Result run or step mismatch"):
+            publish_result_cr(template, _STATUS, api=api)
+        api.create_namespaced_custom_object.assert_called_once()
+        api.replace_namespaced_custom_object_status.assert_not_called()
 
     def test_create_error_raises_publish_error(self) -> None:
         api = _api()
@@ -151,20 +191,75 @@ class TestPublishResultCR:
         with pytest.raises(PublishError, match="update status"):
             publish_result_cr(_TEMPLATE, _STATUS, api=api)
 
-    def test_create_timeout_raises_publish_error(self) -> None:
+    @pytest.mark.parametrize(
+        "outcome", ["landed", "missing", "wrong-run", "wrong-step", "lookup-timeout"]
+    )
+    def test_create_timeout_confirms_existing_result(self, outcome: str) -> None:
         from urllib3.exceptions import ReadTimeoutError
 
         api = _api()
         api.create_namespaced_custom_object.side_effect = ReadTimeoutError(
-            None,
-            "/apis/",
-            "Read timed out",
+            None, "/apis/", "Read timed out"
         )
-
-        with pytest.raises(PublishError, match=r"create analysisresults.*request timed out"):
+        api.get_namespaced_custom_object.return_value = {
+            **_TEMPLATE,
+            "kind": "ExecutionResult" if outcome == "wrong-step" else _TEMPLATE["kind"],
+            "metadata": {**_TEMPLATE["metadata"], "resourceVersion": "confirmed"},
+            "spec": {"agenticRunName": "other" if outcome == "wrong-run" else "run"},
+        }
+        if outcome == "missing":
+            api.get_namespaced_custom_object.side_effect = ApiException(status=404)
+        if outcome == "lookup-timeout":
+            api.get_namespaced_custom_object.side_effect = ReadTimeoutError(None, "/", "private")
+        if outcome == "landed":
             publish_result_cr(_TEMPLATE, _STATUS, api=api)
+            update = api.replace_namespaced_custom_object_status
+            update.assert_called_once()
+            assert update.call_args.kwargs["body"]["metadata"]["resourceVersion"] == "confirmed"
+        else:
+            with pytest.raises(
+                PublishError, match=r"create analysisresults.*could not confirm"
+            ) as caught:
+                publish_result_cr(_TEMPLATE, _STATUS, api=api)
+            expected_detail = {
+                "missing": "Result not found (HTTP 404)",
+                "wrong-run": "Result run or step mismatch",
+                "wrong-step": "Result run or step mismatch",
+                "lookup-timeout": "lookup transport failure (ReadTimeoutError)",
+            }
+            assert expected_detail[outcome] in str(caught.value)
+            assert "private" not in str(caught.value)
+            api.replace_namespaced_custom_object_status.assert_not_called()
+        api.create_namespaced_custom_object.assert_called_once()
+        api.get_namespaced_custom_object.assert_called_once()
 
-        api.replace_namespaced_custom_object_status.assert_not_called()
+    @pytest.mark.parametrize("landed", [True, False])
+    @pytest.mark.parametrize("status_error", ["timeout", "conflict"])
+    def test_ambiguous_status_update_checks_stored_status_without_retrying_write(
+        self, status_error: str, *, landed: bool
+    ) -> None:
+        from urllib3.exceptions import ReadTimeoutError
+
+        api = _api()
+        api.create_namespaced_custom_object.return_value = {"metadata": {"resourceVersion": "1"}}
+        api.replace_namespaced_custom_object_status.side_effect = (
+            ApiException(status=409, reason="Conflict")
+            if status_error == "conflict"
+            else ReadTimeoutError(None, "/", "timeout")
+        )
+        api.get_namespaced_custom_object.return_value = {
+            **_TEMPLATE,
+            "metadata": {**_TEMPLATE["metadata"], "resourceVersion": "2"},
+            "status": _STATUS if landed else {**_STATUS, "options": []},
+        }
+        if landed:
+            publish_result_cr(_TEMPLATE, _STATUS, api=api)
+        else:
+            with pytest.raises(PublishError, match="intended status was not confirmed"):
+                publish_result_cr(_TEMPLATE, _STATUS, api=api)
+        api.create_namespaced_custom_object.assert_called_once()
+        api.replace_namespaced_custom_object_status.assert_called_once()
+        api.get_namespaced_custom_object.assert_called_once()
 
     def test_invalid_template_raises_value_error(self) -> None:
         bad_template = {"apiVersion": "agentic.openshift.io/v1alpha1", "kind": "Foo"}
@@ -340,6 +435,42 @@ class TestDefaultApi:
             pytest.raises(PublishError, match="local kubeconfig unavailable"),
         ):
             _default_api()
+
+
+def test_default_publisher_does_not_replay_status_put() -> None:
+    """Drive the real SDK and urllib3 retry machinery without a network connection."""
+    import json
+
+    from kubernetes.client import Configuration  # type: ignore[import-untyped]
+    from urllib3 import HTTPConnectionPool, HTTPResponse
+    from urllib3.exceptions import ReadTimeoutError
+
+    requests = []
+    stored = {**_TEMPLATE, "metadata": {**_TEMPLATE["metadata"], "resourceVersion": "1"}}
+
+    def send(_pool, _conn, method, url, **kwargs):
+        requests.append(method)
+        if method == "PUT":
+            stored["status"] = json.loads(kwargs["body"])["status"]
+            stored["metadata"]["resourceVersion"] = "2"
+            raise ReadTimeoutError(None, url, "lost status response")
+        return HTTPResponse(
+            body=json.dumps(stored).encode(),
+            status=201 if method == "POST" else 200,
+            headers={"Content-Type": "application/json"},
+        )
+
+    configuration = Configuration(host="http://localhost")
+    configuration.proxy = None
+    with (
+        patch.object(k8s_config, "load_incluster_config"),
+        patch.object(Configuration, "get_default_copy", return_value=configuration),
+        patch.object(HTTPConnectionPool, "_make_request", new=send),
+    ):
+        publish_result_cr(_TEMPLATE, _STATUS)
+
+    assert requests == ["POST", "PUT", "GET"]
+    assert stored["status"] == _STATUS
 
 
 class TestStepFromResultKind:

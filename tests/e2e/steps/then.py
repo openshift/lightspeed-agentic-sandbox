@@ -16,6 +16,7 @@ from tests.e2e.analysis_schemas import ANALYSIS_WITH_COMPONENTS_SCHEMA
 from tests.e2e.analysis_tokens import assert_skill_tokens_in_response
 from tests.e2e.batch_runner import KIND_TO_PLURAL, STEP_TO_KIND, fetch_job_pod_logs
 from tests.e2e.k8s_constants import CRD_GROUP, CRD_VERSION
+from tests.e2e.k8s_helpers import read_kubernetes
 from tests.e2e.mock_mcp_server import MCP_FAIL_SENTINEL
 from tests.e2e.otel_verify import (
     wait_for_otel_audit_logs,
@@ -139,7 +140,8 @@ def assert_no_result_cr(
     assert batch.result_name, "Missing expected Result CR identity"
     kind = STEP_TO_KIND[batch.step]
     try:
-        k8s_client.get_namespaced_custom_object(
+        read_kubernetes(
+            k8s_client.get_namespaced_custom_object,
             group=CRD_GROUP,
             version=CRD_VERSION,
             namespace=batch_e2e_config.namespace,

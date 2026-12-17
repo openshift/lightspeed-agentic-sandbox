@@ -13,7 +13,7 @@ from typing import Any
 
 from kubernetes.client import ApiException, CoreV1Api  # type: ignore[import-untyped]
 
-from tests.e2e.k8s_helpers import read_pod_logs
+from tests.e2e.k8s_helpers import read_kubernetes, read_pod_logs
 from tests.e2e.suite_setup import DEFAULT_OTEL_DEPLOYMENT
 
 OTEL_COLLECTOR_LABEL = "app=lightspeed-otel-collector"
@@ -347,7 +347,8 @@ def fetch_otel_collector_logs(
     tail_lines: int | None = DEFAULT_LOG_TAIL_LINES,
 ) -> str:
     """Return available stdout from collector pod(s), without tailing by default."""
-    pods = core_api.list_namespaced_pod(
+    pods = read_kubernetes(
+        core_api.list_namespaced_pod,
         namespace=namespace,
         label_selector=OTEL_COLLECTOR_LABEL,
     )
@@ -649,7 +650,8 @@ def _poll_collector_logs(
 
 def assert_otel_deployment_present(core_api: CoreV1Api, namespace: str) -> None:
     """Raise if the e2e OTEL collector Deployment is missing."""
-    pods = core_api.list_namespaced_pod(
+    pods = read_kubernetes(
+        core_api.list_namespaced_pod,
         namespace=namespace,
         label_selector=OTEL_COLLECTOR_LABEL,
     )

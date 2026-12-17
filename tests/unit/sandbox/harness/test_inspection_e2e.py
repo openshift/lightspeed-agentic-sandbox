@@ -182,6 +182,7 @@ def test_result_absence_requires_api_404(api_status: int | None, step: str, plur
         "namespace": "test-ns",
         "plural": plural,
         "name": "expected-result",
+        "_request_timeout": (3.0, 10.0),
     }
 
 

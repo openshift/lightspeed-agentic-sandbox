@@ -148,6 +148,26 @@ def main() -> None:
     asyncio.run(_batch())
 
 
+def _publish_execution_outcome(
+    *, template: dict[str, Any], outcome: AgentResult, started_at: datetime, completed_at: datetime
+) -> None:
+    """Publish one finished execution outcome without re-entering execution."""
+    publish_agent_result(
+        template,
+        outcome.output,
+        started_at=started_at,
+        completed_at=completed_at,
+        input_tokens=outcome.input_tokens,
+        output_tokens=outcome.output_tokens,
+        reasoning_tokens=outcome.reasoning_tokens,
+        tool_tokens=outcome.tool_tokens,
+        peak_input_tokens=outcome.peak_input_tokens,
+        response_model=outcome.response_model,
+        timed_out=outcome.timed_out,
+        step_limit_recovered=outcome.step_limit_recovered,
+    )
+
+
 async def _batch() -> None:
     """Read /input, run the agent, publish the Result CR, and exit.
 
@@ -281,23 +301,6 @@ async def _batch() -> None:
                     agent_result = finish(exc)
                 else:
                     agent_result = finish(terminal)
-
-        completed_at = datetime.now(UTC)
-        publish_agent_result(
-            inputs.result_template,
-            agent_result.output,
-            started_at=started_at,
-            completed_at=completed_at,
-            input_tokens=agent_result.input_tokens,
-            output_tokens=agent_result.output_tokens,
-            reasoning_tokens=agent_result.reasoning_tokens,
-            tool_tokens=agent_result.tool_tokens,
-            peak_input_tokens=agent_result.peak_input_tokens,
-            response_model=agent_result.response_model,
-            timed_out=agent_result.timed_out,
-            step_limit_recovered=agent_result.step_limit_recovered,
-        )
-        logger.info("status updated — exiting 0")
     except ToolResultSafetyInspectionFailed:
         write_termination_log("ToolResultSafetyInspectionFailed")
         sys.exit(1)
@@ -310,15 +313,31 @@ async def _batch() -> None:
         write_termination_log(str(exc))
         sys.exit(1)
         return
-    except PublishError as exc:
-        write_termination_log(str(exc))
-        sys.exit(1)
-        return
     except Exception as exc:
-        logger.exception("batch sandbox failed")
+        logger.exception("batch execution failed")
         write_termination_log(str(exc))
         sys.exit(1)
         return
+    else:
+        # Publication only consumes the completed outcome; it cannot re-enter execution.
+        try:
+            _publish_execution_outcome(
+                template=inputs.result_template,
+                outcome=agent_result,
+                started_at=started_at,
+                completed_at=datetime.now(UTC),
+            )
+        except (PublishError, ValueError) as exc:
+            logger.error("batch result publication failed: %s", exc)
+            write_termination_log(str(exc))
+            sys.exit(1)
+            return
+        except Exception as exc:
+            logger.exception("batch result publication failed")
+            write_termination_log(str(exc))
+            sys.exit(1)
+            return
+        logger.info("status updated — exiting 0")
     finally:
         if otel_active:
             shutdown_tracer()

@@ -10,7 +10,7 @@ from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, Mock
 from urllib.parse import urlsplit
 
 import jsonschema
@@ -21,6 +21,7 @@ from kubernetes.client import (  # type: ignore[import-untyped]
     Configuration,
     CoreV1Api,
 )
+from urllib3.exceptions import MaxRetryError, ReadTimeoutError
 from urllib3.response import HTTPResponse
 
 from lightspeed_agent_core.execution_types import ResultEvent
@@ -39,7 +40,7 @@ from tests.e2e.batch_runner import (
     run_batch_query,
     set_config_map_job_owner,
 )
-from tests.e2e.k8s_helpers import read_pod_logs
+from tests.e2e.k8s_helpers import read_kubernetes, read_pod_logs
 from tests.e2e.otel_verify import fetch_otel_collector_logs
 from tests.e2e.schemas_contract import ECHO_TOKEN_SCHEMA
 from tests.e2e.skills_fixtures import (
@@ -801,3 +802,47 @@ class TestConfigMapJobOwner:
         core_api = MagicMock()
         core_api.delete_namespaced_config_map.side_effect = ApiException(status=404)
         delete_config_map_ignore_not_found(core_api, "ns", "missing-cm")
+
+
+def test_transient_read_eventually_succeeds(monkeypatch, caplog):
+    sleep = Mock()
+    monkeypatch.setattr("tests.e2e.k8s_helpers.time.sleep", sleep)
+    timeout = ReadTimeoutError(None, "/", "read timed out")
+    read = Mock(side_effect=[timeout, MaxRetryError(None, "/", timeout), "result"])
+
+    assert read_kubernetes(read, name="result") == "result"
+    assert read.call_count == 3
+    assert all(attempt.kwargs["_request_timeout"] for attempt in read.call_args_list)
+    assert [call.args[0] for call in sleep.call_args_list] == [0.25, 0.5]
+    assert "attempt 1/3" in caplog.text
+    assert "attempt 2/3" in caplog.text
+
+
+def test_read_exhaustion_raises_last_error(monkeypatch):
+    sleep = Mock()
+    monkeypatch.setattr("tests.e2e.k8s_helpers.time.sleep", sleep)
+    final = ConnectionResetError("last failure")
+    read = Mock(side_effect=[TimeoutError(), TimeoutError(), final])
+
+    with pytest.raises(ConnectionResetError) as caught:
+        read_kubernetes(read)
+
+    assert caught.value is final
+    assert read.call_count == 3
+    assert sleep.call_count == 2
+
+
+@pytest.mark.parametrize(
+    "error", [ApiException(status=401), ApiException(status=403), AssertionError()]
+)
+def test_non_transient_failures_are_not_retried(monkeypatch, error):
+    sleep = Mock()
+    monkeypatch.setattr("tests.e2e.k8s_helpers.time.sleep", sleep)
+    read = Mock(side_effect=error)
+
+    with pytest.raises(type(error)) as caught:
+        read_kubernetes(read)
+
+    assert caught.value is error
+    read.assert_called_once()
+    sleep.assert_not_called()

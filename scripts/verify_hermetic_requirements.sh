@@ -30,6 +30,67 @@ normalize_pinned() {
         sort -u
 }
 
+# Validate the actual PipelineRun inputs before checking dependency coverage.
+uv run --locked python - <<'PYTHON_PREFETCH'
+import json
+from pathlib import Path
+
+import yaml
+
+PIPELINES = tuple(
+    Path(f".tekton/lightspeed-agentic-sandbox-{trigger}.yaml")
+    for trigger in ("pull-request", "push")
+)
+
+
+def missing_inputs(root: Path, pipeline: Path) -> list[Path]:
+    """Resolve Hermeto manifest paths relative to each package root."""
+    document = yaml.safe_load((root / pipeline).read_text(encoding="utf-8"))
+    (value,) = [p["value"] for p in document["spec"]["params"] if p["name"] == "prefetch-input"]
+    manifests = []
+    packages = json.loads(value)
+    if isinstance(packages, dict):
+        packages = [packages]
+    if not isinstance(packages, list):
+        raise ValueError("prefetch-input must be an object or an array of objects")
+    for package in packages:
+        base = Path(package.get("path", "."))
+        match package["type"]:
+            case "pip":
+                for key in ("requirements_files", "requirements_build_files"):
+                    manifests.extend(base / path for path in package.get(key, []))
+            case "rpm":
+                manifests.append(base / "rpms.lock.yaml")
+            case "generic":
+                manifests.append(base / "artifacts.lock.yaml")
+    return [path for path in manifests if not (root / path).is_file()]
+
+
+def main() -> int:
+    """Report the pipeline and missing paths, without fetching dependencies."""
+    root = Path.cwd()
+    failed = False
+    for pipeline in PIPELINES:
+        try:
+            missing = missing_inputs(root, pipeline)
+        except (OSError, ValueError, KeyError, TypeError, yaml.YAMLError) as exc:
+            print(f"{pipeline}: invalid prefetch-input: {exc}")
+            failed = True
+            continue
+        for path in missing:
+            print(f"{pipeline}: missing Hermeto prefetch manifest: {path}")
+            failed = True
+    return int(failed)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+PYTHON_PREFETCH
+
+if [[ ${1:-} == --prefetch-only ]]; then
+    exit 0
+fi
+
 # --- Export runtime deps from uv.lock (with same extras as Konflux) ---
 log "Exporting runtime dependencies from uv.lock"
 UV_RAW=$(uv export --locked --no-dev --extra all --no-editable --no-header --no-annotate --format requirements.txt)

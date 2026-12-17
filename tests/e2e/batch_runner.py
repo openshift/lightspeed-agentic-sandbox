@@ -31,7 +31,7 @@ from tests.e2e.batch_log_contract import (
     _GENERIC_CR_SUMMARIES,
 )
 from tests.e2e.k8s_constants import CRD_GROUP, CRD_VERSION
-from tests.e2e.k8s_helpers import read_pod_logs
+from tests.e2e.k8s_helpers import read_kubernetes, read_pod_logs
 from tests.e2e.skills_fixtures import (
     E2E_POD_OUTPUT_DIR,
     E2E_POD_SKILLS_DIR,
@@ -295,7 +295,8 @@ def run_batch_query(
 
     kind = result_template["kind"]
     try:
-        result.result_cr = custom_api.get_namespaced_custom_object(  # pyright: ignore[reportAttributeAccessIssue, reportArgumentType]
+        result.result_cr = read_kubernetes(
+            custom_api.get_namespaced_custom_object,
             group=CRD_GROUP,
             version=CRD_VERSION,
             namespace=config.namespace,
@@ -645,10 +646,11 @@ def fetch_job_pod_logs(
     tail_lines: int | None = 200,
     request_timeout: tuple[float, float] | None = None,
 ) -> str:
-    pods = core_api.list_namespaced_pod(
+    pods = read_kubernetes(
+        core_api.list_namespaced_pod,
         namespace=namespace,
         label_selector=f"job-name={job_name}",
-        **({"_request_timeout": request_timeout} if request_timeout is not None else {}),
+        request_timeout=request_timeout,
     )
     if not pods.items:  # pyright: ignore[reportAttributeAccessIssue, reportOptionalMemberAccess]
         return ""
@@ -673,10 +675,11 @@ def fetch_agent_container_status(
     request_timeout: tuple[float, float] | None = None,
 ) -> Any:
     """Read the sandbox container, never a sidecar or init-container status."""
-    pods = core_api.list_namespaced_pod(
+    pods = read_kubernetes(
+        core_api.list_namespaced_pod,
         namespace=namespace,
         label_selector=f"job-name={job_name}",
-        **({"_request_timeout": request_timeout} if request_timeout is not None else {}),
+        request_timeout=request_timeout,
     )
     if not pods.items:
         return None
