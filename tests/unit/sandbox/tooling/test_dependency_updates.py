@@ -933,3 +933,43 @@ class ForkedUvIntegrationTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@pytest.mark.parametrize("trigger", ["pull-request", "push"])
+@pytest.mark.parametrize("package_kind", ["pip", "rpm", "generic"])
+@pytest.mark.parametrize("single_object", [False, True])
+def test_prefetch_verifier_reports_missing_manifest(
+    tmp_path, trigger, package_kind, *, single_object
+):
+    """Each pipeline reports its own missing inputs and passes when restored."""
+    import json
+
+    paths = {
+        "pip": ".konflux/requirements-build.txt",
+        "rpm": ".konflux/rpms.lock.yaml",
+        "generic": "artifacts.lock.yaml",
+    }
+    package = {"type": package_kind, "path": ".konflux" if package_kind == "rpm" else "."}
+    if package_kind == "pip":
+        package["requirements_build_files"] = [paths[package_kind]]
+    (tmp_path / ".tekton").mkdir()
+    for other in ("pull-request", "push"):
+        pipeline = Path(f".tekton/lightspeed-agentic-sandbox-{other}.yaml")
+        inputs = (package if single_object else [package]) if trigger == other else []
+        params = [{"name": "prefetch-input", "value": json.dumps(inputs)}]
+        (tmp_path / pipeline).write_text(json.dumps({"spec": {"params": params}}))
+    script = ROOT / "scripts/verify_hermetic_requirements.sh"
+    command = ["bash", str(script), "--prefetch-only"]
+    env = {**os.environ, "UV_PROJECT": str(ROOT)}
+    failure = subprocess.run(  # noqa: S603
+        command, cwd=tmp_path, env=env, capture_output=True, text=True, check=False
+    )
+    assert failure.returncode == 1
+    assert failure.stdout.strip() == (
+        f".tekton/lightspeed-agentic-sandbox-{trigger}.yaml: "
+        f"missing Hermeto prefetch manifest: {paths[package_kind]}"
+    )
+    manifest = tmp_path / paths[package_kind]
+    manifest.parent.mkdir(exist_ok=True)
+    manifest.touch()
+    subprocess.run(command, cwd=tmp_path, env=env, check=True)  # noqa: S603

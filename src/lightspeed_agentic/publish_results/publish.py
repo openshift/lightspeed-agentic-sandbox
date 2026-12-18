@@ -6,10 +6,14 @@ import copy
 import logging
 import os
 from datetime import datetime
-from typing import Any
+from typing import Any, NoReturn
 
 from kubernetes import config  # type: ignore[import-untyped]
-from kubernetes.client import ApiClient, CustomObjectsApi  # type: ignore[import-untyped]
+from kubernetes.client import (  # type: ignore[import-untyped]
+    ApiClient,
+    Configuration,
+    CustomObjectsApi,
+)
 from kubernetes.client.exceptions import ApiException  # type: ignore[import-untyped]
 from urllib3.exceptions import MaxRetryError
 from urllib3.exceptions import TimeoutError as Urllib3TimeoutError
@@ -27,6 +31,7 @@ MAX_TERMINATION_LOG_BYTES = 4096
 K8S_CONNECT_TIMEOUT_SEC = 5.0
 K8S_READ_TIMEOUT_SEC = 60.0
 K8S_REQUEST_TIMEOUT = (K8S_CONNECT_TIMEOUT_SEC, K8S_READ_TIMEOUT_SEC)
+K8S_CONFIRM_TIMEOUT = (2.0, 3.0)
 
 _KIND_TO_PLURAL: dict[str, str] = {
     "AnalysisResult": "analysisresults",
@@ -107,13 +112,21 @@ def _api_error_detail(exc: ApiException) -> str:
     return "; ".join(parts) if parts else "unknown error"
 
 
-def _raise_publish_error(operation: str, path: str, exc: BaseException) -> None:
+def _raise_publish_error(operation: str, path: str, exc: BaseException) -> NoReturn:
     """Raise PublishError for a failed Kubernetes API call."""
     if isinstance(exc, ApiException):
         raise PublishError(f"{operation} {path}: {exc.status} {_api_error_detail(exc)}") from exc
     if isinstance(exc, Urllib3TimeoutError | MaxRetryError):
         raise PublishError(f"{operation} {path}: request timed out") from exc
     raise exc
+
+
+def _is_ambiguous_timeout(exc: BaseException) -> bool:
+    return (
+        isinstance(exc, Urllib3TimeoutError)
+        or (isinstance(exc, MaxRetryError) and isinstance(exc.reason, Urllib3TimeoutError))
+        or (isinstance(exc, ApiException) and exc.status == 504)
+    )
 
 
 def publish_agent_result(
@@ -174,10 +187,11 @@ def publish_result_cr(
 ) -> None:
     """Create a Result CR from template (metadata + spec) and update its status.
 
-    Idempotent create: HTTP 409 AlreadyExists is ignored so status can be
-    patched on retry.
+    After a conflict or ambiguous timeout, verify that the existing Result
+    belongs to this run and step before updating its status.
     """
-    group, version, plural, namespace, name = _parse_template(template)
+    location = _parse_template(template)
+    group, version, plural, namespace, name = location
     client = api if api is not None else _default_api()
     body = _create_body(template)
 
@@ -194,16 +208,16 @@ def publish_result_cr(
     except (ApiException, Urllib3TimeoutError, MaxRetryError) as exc:
         path = _kind_path(plural, namespace, name)
         if isinstance(exc, ApiException) and exc.status == 409:
-            resource_version = _get_resource_version(
-                client,
-                group,
-                version,
-                namespace,
-                plural,
-                name,
-            )
+            reason = "already exists"
+        elif _is_ambiguous_timeout(exc):
+            reason = "request timed out"
         else:
             _raise_publish_error("create", path, exc)
+
+        existing = _confirm_result(
+            client=client, location=location, expected=body, operation="create", reason=reason
+        )
+        resource_version = existing["metadata"]["resourceVersion"]
 
     status_body = {
         "apiVersion": f"{group}/{version}",
@@ -227,7 +241,29 @@ def publish_result_cr(
         )
     except (ApiException, Urllib3TimeoutError, MaxRetryError) as exc:
         path = _kind_path(plural, namespace, name)
-        _raise_publish_error("update status", path, exc)
+        # The HTTP client can replay a PUT after a lost response, then get a
+        # conflict because the first write already advanced resourceVersion.
+        if isinstance(exc, ApiException) and exc.status == 409:
+            reason = "conflict"
+        elif _is_ambiguous_timeout(exc):
+            reason = "request timed out"
+        else:
+            _raise_publish_error("update status", path, exc)
+        existing = _confirm_result(
+            client=client,
+            location=location,
+            expected=body,
+            operation="update status",
+            reason=reason,
+        )
+        stored_status = existing.get("status")
+        if not isinstance(stored_status, dict) or any(
+            field not in stored_status or stored_status[field] != value
+            for field, value in status.items()
+        ):
+            raise PublishError(
+                f"update status {path}: {reason}; intended status was not confirmed"
+            ) from exc
 
 
 def _default_api() -> CustomObjectsApi:
@@ -246,35 +282,81 @@ def _default_api() -> CustomObjectsApi:
             config.load_kube_config()
         except config.ConfigException as kube_exc:
             raise PublishError(f"local kubeconfig unavailable: {kube_exc}") from kube_exc
-    return CustomObjectsApi(ApiClient())
+    configuration = Configuration.get_default_copy()
+    # Confirm ambiguous writes by reading the Result, not by replaying the request.
+    configuration.retries = 0
+    return CustomObjectsApi(ApiClient(configuration=configuration))
 
 
-def _get_resource_version(
+def _confirm_result(
+    *,
     client: CustomObjectsApi,
-    group: str,
-    version: str,
-    namespace: str,
-    plural: str,
-    name: str,
-) -> str:
-    """Fetch the current resourceVersion for an existing Result CR."""
+    location: tuple[str, str, str, str, str],
+    expected: dict[str, Any],
+    operation: str,
+    reason: str,
+) -> dict[str, Any]:
+    """Read back an owned Result and report lookup failures without raw response bodies."""
+    _, _, plural, namespace, name = location
+    try:
+        return _get_owned_result(client=client, location=location, expected=expected)
+    except (ApiException, Urllib3TimeoutError, MaxRetryError, PublishError) as exc:
+        if isinstance(exc, PublishError):
+            detail = str(exc)
+        elif isinstance(exc, ApiException):
+            detail = (
+                "Result not found (HTTP 404)"
+                if exc.status == 404
+                else f"lookup failed (HTTP {exc.status})"
+            )
+        else:
+            detail = f"lookup transport failure ({type(exc).__name__})"
+        raise PublishError(
+            f"{operation} {_kind_path(plural, namespace, name)}: {reason}; "
+            f"could not confirm Result publication: {detail}"
+        ) from exc
+
+
+def _get_owned_result(
+    *, client: CustomObjectsApi, location: tuple[str, str, str, str, str], expected: dict[str, Any]
+) -> dict[str, Any]:
+    """Fetch an existing Result and verify identity before trusting its status or version."""
+    group, version, plural, namespace, name = location
     obj = client.get_namespaced_custom_object(
         group=group,
         version=version,
         namespace=namespace,
         plural=plural,
         name=name,
-        _request_timeout=K8S_REQUEST_TIMEOUT,
+        _request_timeout=K8S_CONFIRM_TIMEOUT,
     )
     if not isinstance(obj, dict):
         raise PublishError(f"get {plural}/{namespace}/{name}: unexpected response type")
     metadata = obj.get("metadata")
     if not isinstance(metadata, dict):
         raise PublishError(f"get {plural}/{namespace}/{name}: missing metadata")
+    expected_metadata = expected["metadata"]
+    spec = obj.get("spec")
+    expected_spec = expected.get("spec")
+    run_name = expected_spec.get("agenticRunName") if isinstance(expected_spec, dict) else None
+    owners = expected_metadata.get("ownerReferences", [])
+    actual_owners = metadata.get("ownerReferences", [])
+    if (
+        obj.get("kind") != expected["kind"]
+        or metadata.get("name") != name
+        or metadata.get("namespace") != namespace
+        or not isinstance(run_name, str)
+        or not run_name
+        or not isinstance(spec, dict)
+        or spec.get("agenticRunName") != run_name
+        or not isinstance(actual_owners, list)
+        or any(owner not in actual_owners for owner in owners)
+    ):
+        raise PublishError(f"get {plural}/{namespace}/{name}: Result run or step mismatch")
     rv = metadata.get("resourceVersion")
     if not isinstance(rv, str) or not rv:
         raise PublishError(f"get {plural}/{namespace}/{name}: missing resourceVersion")
-    return rv
+    return obj
 
 
 def _parse_template(template: dict[str, Any]) -> tuple[str, str, str, str, str]:
