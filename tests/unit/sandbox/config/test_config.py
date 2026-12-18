@@ -10,6 +10,7 @@ import pytest
 import lightspeed_agentic.startup.config as config
 from lightspeed_agentic.startup.config import (
     parse_agent_timeout,
+    parse_max_output_tokens,
     parse_max_turns,
     parse_reasoning_config,
     resolve_model_family,
@@ -1025,3 +1026,31 @@ def test_azure_typed_configuration_retains_the_resolved_snapshot(
         )
     else:
         assert family.credentials == config.AzureApiKeyCredentialSource(api_key="original-key")
+
+
+# --- LIGHTSPEED_MAX_OUTPUT_TOKENS tests ---
+
+
+@pytest.mark.parametrize("value", [None, "", "   "])
+def test_max_output_tokens_absent_is_none(
+    monkeypatch: pytest.MonkeyPatch, value: str | None
+) -> None:
+    if value is None:
+        monkeypatch.delenv("LIGHTSPEED_MAX_OUTPUT_TOKENS", raising=False)
+    else:
+        monkeypatch.setenv("LIGHTSPEED_MAX_OUTPUT_TOKENS", value)
+    assert parse_max_output_tokens() is None
+
+
+def test_max_output_tokens_parses_positive_integer(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("LIGHTSPEED_MAX_OUTPUT_TOKENS", " 16384 ")
+    assert parse_max_output_tokens() == 16384
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "abc", "1.5"])
+def test_max_output_tokens_rejects_invalid_values(
+    monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    monkeypatch.setenv("LIGHTSPEED_MAX_OUTPUT_TOKENS", value)
+    with pytest.raises(ValueError, match="LIGHTSPEED_MAX_OUTPUT_TOKENS"):
+        parse_max_output_tokens()

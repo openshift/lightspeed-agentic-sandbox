@@ -365,6 +365,29 @@ def parse_reasoning_config() -> dict[str, Any] | None:
     return parsed
 
 
+def parse_max_output_tokens() -> int | None:
+    """Parse the optional LIGHTSPEED_MAX_OUTPUT_TOKENS env var at startup.
+
+    Returns None when absent or empty so the SDK default applies. Raises
+    ValueError on a value that is not a positive integer.
+    """
+    raw = os.environ.get("LIGHTSPEED_MAX_OUTPUT_TOKENS", "").strip()
+    if not raw:
+        return None
+
+    try:
+        max_output_tokens = int(raw)
+    except ValueError as e:
+        raise ValueError(
+            f"LIGHTSPEED_MAX_OUTPUT_TOKENS must be a positive integer, got {raw!r}"
+        ) from e
+
+    if max_output_tokens <= 0:
+        raise ValueError(f"LIGHTSPEED_MAX_OUTPUT_TOKENS must be positive, got {max_output_tokens}")
+
+    return max_output_tokens
+
+
 def parse_agent_timeout() -> int:
     """Parse LIGHTSPEED_AGENT_TIMEOUT_SECONDS env var at startup.
 
