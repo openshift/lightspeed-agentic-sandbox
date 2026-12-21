@@ -12,8 +12,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from opentelemetry import context as otel_context
-from opentelemetry import trace
-from opentelemetry.trace import SpanKind, StatusCode
+from opentelemetry.trace import StatusCode
 
 from lightspeed_agent_core.execution_types import (
     MCPInitializationError,
@@ -28,13 +27,9 @@ from lightspeed_agent_core.inspection.errors import ToolResultSafetyInspectionFa
 from lightspeed_agent_core.providers.token_usage import QueryUsage, summarize_usage
 from lightspeed_agent_core.telemetry.audit import AuditLogger
 from lightspeed_agent_core.telemetry.metrics import operation_duration, token_usage
-from lightspeed_agent_core.telemetry.tracing import with_span_correlation
+from lightspeed_agent_core.telemetry.tracing import observe_invocation, record_invocation_output
 from lightspeed_agentic.telemetry.logging import EventLogger
-from lightspeed_agentic.telemetry.tracing import (
-    get_tracer,
-    parse_traceparent,
-    set_json_span_attribute,
-)
+from lightspeed_agentic.telemetry.tracing import parse_traceparent
 
 logger = logging.getLogger("lightspeed_agentic")
 
@@ -171,7 +166,6 @@ def observe_batch(
 ]:
     """Record sandbox telemetry and translate batch outcomes for publishing."""
     trace_id, trace_ctx = parse_traceparent(traceparent)
-    tracer = get_tracer()
     audit_logger = AuditLogger(
         enabled=audit_enabled,
         capture_content=capture_content,
@@ -227,35 +221,6 @@ def observe_batch(
         correlation["agenticrun.phase"] = step
     if agenticrun_uid:
         correlation["agenticrun.uid"] = agenticrun_uid
-    span_attrs: dict[str, Any] = {
-        **correlation,
-        "gen_ai.operation.name": "invoke_agent",
-        "gen_ai.request.model": model,
-    }
-    if request.output_schema is not None:
-        span_attrs["gen_ai.output.type"] = "json"
-    agent_span = tracer.start_span(
-        "invoke_agent",
-        kind=SpanKind.INTERNAL,
-        context=trace_ctx,
-        attributes=span_attrs,
-    )
-    set_json_span_attribute(
-        agent_span,
-        "gen_ai.input.messages",
-        [{"role": "user", "parts": [{"type": "text", "content": request.prompt}]}],
-    )
-    set_json_span_attribute(
-        agent_span,
-        "gen_ai.system_instructions",
-        [{"type": "text", "content": request.system_prompt}],
-    )
-    span_ctx = with_span_correlation(
-        trace.set_span_in_context(agent_span),
-        correlation,
-        auxiliary_generation_alias="agenticrun.generation.auxiliary",
-    )
-    audit_logger.set_parent_context(span_ctx)
 
     def _record_metrics(*, in_tokens: int | None, out_tokens: int | None, elapsed: float) -> None:
         if in_tokens:
@@ -286,11 +251,7 @@ def observe_batch(
         nonlocal result
         if isinstance(outcome, ResultEvent):
             result = outcome
-            set_json_span_attribute(
-                agent_span,
-                "gen_ai.output.messages",
-                [{"role": "assistant", "parts": [{"type": "text", "content": result.text}]}],
-            )
+            record_invocation_output(agent_span, result.text)
         elif not isinstance(outcome, MissingResultError):
             exc = outcome
             timed_out = isinstance(exc, TimeoutError)
@@ -370,23 +331,32 @@ def observe_batch(
         return agent_result
 
     try:
-        event_logger = EventLogger("run")
-        token = otel_context.attach(span_ctx)
-        try:
-            yield on_event, finish
-        except (asyncio.CancelledError, ToolResultSafetyInspectionFailed) as exc:
-            agent_span.set_attribute("error.type", type(exc).__name__)
-            agent_span.set_status(StatusCode.ERROR, "agent run failed")
-            if isinstance(exc, asyncio.CancelledError):
-                audit_logger.close_pending_tools()
-            else:
-                event_logger.flush()
-                _stamp_observed_usage(_observed_usage())
-            raise
-        finally:
-            otel_context.detach(token)
+        with observe_invocation(
+            model,
+            parent_context=trace_ctx,
+            correlation=correlation,
+            auxiliary_generation_alias="agenticrun.generation.auxiliary",
+            prompt=request.prompt,
+            system_prompt=request.system_prompt,
+            output_json=request.output_schema is not None,
+        ) as (agent_span, span_ctx):
+            audit_logger.set_parent_context(span_ctx)
+            event_logger = EventLogger("run")
+            token = otel_context.attach(span_ctx)
+            try:
+                yield on_event, finish
+            except (asyncio.CancelledError, ToolResultSafetyInspectionFailed) as exc:
+                agent_span.set_attribute("error.type", type(exc).__name__)
+                agent_span.set_status(StatusCode.ERROR, "agent run failed")
+                if isinstance(exc, asyncio.CancelledError):
+                    audit_logger.close_pending_tools()
+                else:
+                    event_logger.flush()
+                    _stamp_observed_usage(_observed_usage())
+                raise
+            finally:
+                otel_context.detach(token)
     finally:
-        agent_span.end()
         input_tokens = result.input_tokens if result is not None else None
         output_tokens = result.output_tokens if result is not None else None
         if input_tokens is None or output_tokens is None:

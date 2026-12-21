@@ -184,7 +184,7 @@ async def test_run_agent_query_with_context(
     assert provider.options.system_prompt == system_prompt
     assert provider.options.output_schema == output_schema
 
-    root_span = next(
+    (root_span,) = (
         span for span in span_exporter.get_finished_spans() if span.name == "invoke_agent"
     )
     attrs = dict(root_span.attributes)
