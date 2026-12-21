@@ -132,6 +132,42 @@ class TestBatchMain:
         assert publish.call_args.args[1] == result.output
         exit_mock.assert_not_called()
 
+    @pytest.mark.parametrize(("value", "expected"), [(None, None), ("16384", 16384)])
+    def test_max_output_tokens_reaches_executor(
+        self, value: str | None, expected: int | None
+    ) -> None:
+        """The optional output-token limit is passed to the executor, and unset stays None."""
+        from lightspeed_agentic.batch import main
+
+        env = {
+            "LIGHTSPEED_PROVIDER": "anthropic",
+            "LIGHTSPEED_MODEL": "configured-model",
+            "ANTHROPIC_API_KEY": "test-key",
+            "LIGHTSPEED_AGENT_TIMEOUT_SECONDS": "300",
+            "LIGHTSPEED_AGENT_MAX_TURNS": "200",
+        }
+        if value is not None:
+            env["LIGHTSPEED_MAX_OUTPUT_TOKENS"] = value
+        executor = Mock(captures_native_tool_spans=False)
+        result = AgentResult(output={"success": True, "summary": "done"})
+        with (
+            patch.dict(os.environ, env, clear=True),
+            patch("lightspeed_agentic.batch.read_batch_inputs", return_value=_INPUTS),
+            patch("lightspeed_agentic.batch.configure_tls"),
+            patch("lightspeed_agentic.batch.run_readiness_checks", return_value=(True, {})),
+            patch("lightspeed_agentic.batch.AgentExecutor", return_value=executor) as create,
+            patch.object(
+                executor, "batch_query", new_callable=AsyncMock, return_value=_terminal(result)
+            ),
+            patch("lightspeed_agentic.batch.publish_agent_result"),
+            patch("lightspeed_agentic.batch.write_termination_log"),
+            patch("lightspeed_agentic.batch.sys.exit") as exit_mock,
+        ):
+            main()
+
+        assert create.call_args.kwargs["max_output_tokens"] == expected
+        exit_mock.assert_not_called()
+
     def test_analysis_prompt_includes_policy_context(self) -> None:
         from lightspeed_agentic.batch import _build_system_prompt
 
@@ -614,6 +650,16 @@ class TestBatchMain:
                 "LIGHTSPEED_AGENT_MAX_TURNS",
                 "501",
                 "LIGHTSPEED_AGENT_MAX_TURNS must be between 1 and 500, got 501",
+            ),
+            (
+                "LIGHTSPEED_MAX_OUTPUT_TOKENS",
+                "0",
+                "LIGHTSPEED_MAX_OUTPUT_TOKENS must be positive, got 0",
+            ),
+            (
+                "LIGHTSPEED_MAX_OUTPUT_TOKENS",
+                "abc",
+                "LIGHTSPEED_MAX_OUTPUT_TOKENS must be a positive integer, got 'abc'",
             ),
         ],
     )
