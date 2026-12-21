@@ -63,6 +63,7 @@ constraint-dependencies = [
     "langgraph-sdk>=0.4.4",
     "oauthlib>=4.0.0",
     "pyasn1>=0.6.5",
+    "starlette>=1.11.0",
 ]
 
 [tool.hatch.metadata]
