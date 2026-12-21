@@ -156,4 +156,4 @@ wcmatch==11.2 \
     --hash=sha256:952bab83c75c233836007a69550a3a8753cf06964c1eb3b84ff11ad5bff1c272
 wrapt==2.5.2 \
     --hash=sha256:551cb49e88b3722faad780303833bc4fa70685fb1773270fb98b40d39d9fddbf
-lightspeed-agent-base==0.1.2 --hash=sha256:def0b9040f54f0cba6d09f59c811ebcb8303998026d5551991f350ddd3ce6135
+lightspeed-agent-base==0.1.4 --hash=sha256:70dad49ff0fa5f4f2c5c77054626e0b3e5bc04e3361b6a3ddca3f803b55f4bb5
