@@ -512,18 +512,13 @@ async def test_native_source_evidence_is_independent_of_inspection_admission(
 
 def test_streamed_reasoning_chunks_form_one_thinking_log(caplog: pytest.LogCaptureFixture) -> None:
     """A streaming chunk is not a completed reasoning block."""
-    from langchain_core.messages import AIMessageChunk
-
-    from lightspeed_agent_core.providers.deepagents import _process_ai_message
+    from lightspeed_agent_core.execution_types import ThinkingDeltaEvent
     from lightspeed_agentic.telemetry.logging import EventLogger
 
     caplog.set_level(logging.INFO, logger="lightspeed_agentic")
     event_logger = EventLogger("run")
     for word in ("The", " root", " cause"):
-        chunk = AIMessageChunk(content=[{"type": "reasoning", "reasoning": word}])
-        events, *_ = _process_ai_message(chunk, include_tool_calls=False)
-        for event in events:
-            event_logger.log(event)
+        event_logger.log(ThinkingDeltaEvent(thinking=word))
     event_logger.log(ResultEvent(text="Done"))
 
     thinking_lines = [
@@ -538,18 +533,13 @@ def test_long_streamed_reasoning_is_logged_without_truncation(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Buffering long streams must not discard characters at the log cap."""
-    from langchain_core.messages import AIMessageChunk
-
-    from lightspeed_agent_core.providers.deepagents import _process_ai_message
+    from lightspeed_agent_core.execution_types import ThinkingDeltaEvent
     from lightspeed_agentic.telemetry.logging import EventLogger
 
     caplog.set_level(logging.INFO, logger="lightspeed_agentic")
     event_logger = EventLogger("run")
     for piece in ("a" * 900, "b" * 900, "c" * 900):
-        chunk = AIMessageChunk(content=[{"type": "reasoning", "reasoning": piece}])
-        events, *_ = _process_ai_message(chunk, include_tool_calls=False)
-        for event in events:
-            event_logger.log(event)
+        event_logger.log(ThinkingDeltaEvent(thinking=piece))
     event_logger.log(ResultEvent(text="Done"))
 
     prefix = "[provider:run] thinking: "

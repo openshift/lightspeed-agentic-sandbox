@@ -1891,7 +1891,7 @@ wheels = [
 
 [[package]]
 name = "lightspeed-agent-base"
-version = "0.1.2"
+version = "0.1.4"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "aiohttp" },
@@ -1918,7 +1918,7 @@ dependencies = [
     { name = "pydantic" },
     { name = "referencing" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/b6/e8/1bbf14160e7aeda39d230367ddb7480d778775b48b5673a46eb8404ec5ff/lightspeed_agent_base-0.1.2.tar.gz", hash = "sha256:def0b9040f54f0cba6d09f59c811ebcb8303998026d5551991f350ddd3ce6135", size = 424557, upload-time = "2026-12-16T11:19:12.507Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/a9/15/a198255413179bcba44bc9f3d3f688433eb2de93f7775cde7e4a78a23839/lightspeed_agent_base-0.1.4.tar.gz", hash = "sha256:70dad49ff0fa5f4f2c5c77054626e0b3e5bc04e3361b6a3ddca3f803b55f4bb5", size = 453500, upload-time = "2026-12-21T14:40:19.312Z" }
 
 [[package]]
 name = "lightspeed-agentic"
@@ -1965,7 +1965,7 @@ requires-dist = [
     { name = "jsonschema", marker = "extra == 'e2e'", specifier = ">=4.26.0" },
     { name = "kubernetes", specifier = ">=32.0.0" },
     { name = "langchain-mcp-adapters", specifier = ">=0.3.0" },
-    { name = "lightspeed-agent-base", specifier = "==0.1.2" },
+    { name = "lightspeed-agent-base", specifier = "==0.1.4" },
     { name = "mcp", marker = "extra == 'e2e'", specifier = ">=1.24.0,<2" },
     { name = "mypy", marker = "extra == 'dev'", specifier = ">=1.20.2" },
     { name = "opentelemetry-api", specifier = ">=1.33.0" },
