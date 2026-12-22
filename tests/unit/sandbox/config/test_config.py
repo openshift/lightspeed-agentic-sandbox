@@ -10,6 +10,7 @@ import pytest
 import lightspeed_agentic.startup.config as config
 from lightspeed_agentic.startup.config import (
     parse_agent_timeout,
+    parse_context_window,
     parse_max_output_tokens,
     parse_max_turns,
     parse_reasoning_config,
@@ -1026,6 +1027,30 @@ def test_azure_typed_configuration_retains_the_resolved_snapshot(
         )
     else:
         assert family.credentials == config.AzureApiKeyCredentialSource(api_key="original-key")
+
+
+# --- LIGHTSPEED_CONTEXT_WINDOW tests ---
+
+
+@pytest.mark.parametrize("value", [None, "", "   "])
+def test_context_window_absent_is_none(monkeypatch: pytest.MonkeyPatch, value: str | None) -> None:
+    if value is None:
+        monkeypatch.delenv("LIGHTSPEED_CONTEXT_WINDOW", raising=False)
+    else:
+        monkeypatch.setenv("LIGHTSPEED_CONTEXT_WINDOW", value)
+    assert parse_context_window() is None
+
+
+def test_context_window_parses_positive_integer(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("LIGHTSPEED_CONTEXT_WINDOW", " 200000 ")
+    assert parse_context_window() == 200000
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "abc", "1.5"])
+def test_context_window_rejects_invalid_values(monkeypatch: pytest.MonkeyPatch, value: str) -> None:
+    monkeypatch.setenv("LIGHTSPEED_CONTEXT_WINDOW", value)
+    with pytest.raises(ValueError, match="LIGHTSPEED_CONTEXT_WINDOW"):
+        parse_context_window()
 
 
 # --- LIGHTSPEED_MAX_OUTPUT_TOKENS tests ---
