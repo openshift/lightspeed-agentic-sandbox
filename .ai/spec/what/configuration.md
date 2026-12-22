@@ -24,7 +24,8 @@ Anthropic routes and the Vertex/Google Gemini route use the shared DeepAgents ha
     | `LIGHTSPEED_PROVIDER_REGION` | No | Cloud region; Vertex defaults to `global`, Bedrock falls back to `AWS_REGION` then `us-east-1` |
     | `LIGHTSPEED_PROVIDER_API_VERSION` | When provider=`azure` | API version |
     | `LIGHTSPEED_REASONING_CONFIG` | No | JSON-serialized reasoning config from `Agent.spec.reasoningConfig`. When absent, SDK defaults apply. |
-    | `LIGHTSPEED_MAX_OUTPUT_TOKENS` | No | Positive integer output-token limit from `Agent.spec.maxOutputTokens`. Passed to the model constructors as the per-request output limit. When absent or empty, each SDK default applies; a non-positive or non-integer value fails startup. |
+    | `LIGHTSPEED_CONTEXT_WINDOW` | No | Positive integer total context window from `Agent.spec.contextWindow` (rule 2a). When absent or empty, the model profile or SDK fallback applies; a non-positive or non-integer value fails startup. |
+    | `LIGHTSPEED_MAX_OUTPUT_TOKENS` | No | Positive integer output-token limit from `Agent.spec.maxOutputTokens`. Passed to `AgentExecutor` as `max_output_tokens`; agent-base applies it as the per-request output limit (rule 2a). When absent or empty, each SDK default applies; a non-positive or non-integer value fails startup. |
     | `LIGHTSPEED_AGENT_TIMEOUT_SECONDS` | Yes [PLANNED: OLS-3743] | Whole-agent invocation budget resolved from the selected Agent step timeout or the operator default. |
     | `LIGHTSPEED_AGENT_MAX_TURNS` | Yes [PLANNED: OLS-3743] | LangGraph step cap (not a model-call cap), resolved from `Agent.spec.maxTurns` or the operator default of 200. Exhaustion may trigger one separate finalization call without action tools. |
     | `LIGHTSPEED_TOOL_OUTPUT_INSPECTION_ENABLED` | No [PLANNED: OLS-3928] | Enable DeepAgents tool-result inspection. Default: `true`. |
@@ -143,6 +144,8 @@ OPENAI_API_KEY: <token-or-placeholder>
 
  2. **[PLANNED: OLS-3743] Maximum turns.** `LIGHTSPEED_AGENT_MAX_TURNS` is required, parsed as an integer from 1 through 500, and passed to `ProviderQueryOptions.max_turns`. Missing, out-of-range, or malformed values fail sandbox startup. The operator resolves omitted `Agent.spec.maxTurns` to 200; the sandbox does not maintain a second default.
 
+ 2a. **Model token limits.** `LIGHTSPEED_CONTEXT_WINDOW` and `LIGHTSPEED_MAX_OUTPUT_TOKENS` are optional and independent. When set, each MUST be a positive integer; other values fail sandbox startup with an error naming the variable. The sandbox passes set values to `AgentExecutor(context_window=..., max_output_tokens=...)` and passes nothing for an absent or empty variable. It applies no defaults, does no arithmetic, and does not compare the two values. The operator CRD rejects `maxOutputTokens >= contextWindow`, and agent-base owns the token-limit rules, including failing the run when the effective output cap is not smaller than the window (ADR 0056 in openshift/ols).
+
  3. **Process entry.** The container process runs `python -m lightspeed_agentic.batch` under `catatonit` as PID 1. There is no HTTP listener.
 
  4. **Container filesystem layout.** `/app` is the agent workspace (skills only). Application source lives at `/opt/lightspeed/src/`, outside the agent-visible tree to prevent context pollution. A read-only skills mount path, a writable per-pod workspace path under system temp, and a writable home directory path for the non-root runtime user are provisioned with ownership for that UID. LLM credential files are mounted read-only at `/var/run/secrets/llm-credentials/`.
@@ -236,7 +239,8 @@ OPENAI_API_KEY: <token-or-placeholder>
 | `LIGHTSPEED_TLS_CIPHER_SUITES` | JSON array of resolved cipher suites from the operator handoff. |
 | `/var/run/secrets/lightspeed/tls/` | Common read-only root for additional and integration CA files. |
 | `LIGHTSPEED_REASONING_CONFIG` | JSON reasoning config from operator. Parsed at startup, passed to adapters via `ProviderQueryOptions`. |
-| `LIGHTSPEED_MAX_OUTPUT_TOKENS` | Optional output-token limit from operator. Parsed at startup and passed to `AgentExecutor` as `max_output_tokens`; unset keeps SDK defaults. |
+| `LIGHTSPEED_CONTEXT_WINDOW` | Optional model context window from operator. Parsed at startup and passed to `AgentExecutor` as `context_window`; unset keeps the model profile or SDK fallback (rule 2a). |
+| `LIGHTSPEED_MAX_OUTPUT_TOKENS` | Optional output-token limit from operator. Parsed at startup and passed to `AgentExecutor` as `max_output_tokens`; unset keeps SDK defaults (rule 2a). |
 | `/var/run/secrets/llm-credentials/` | LLM credential files mounted by operator (unconditional). |
 | `/var/run/secrets/kubernetes.io/serviceaccount/token` | Projected SA token for MCP `ServiceAccountToken` header resolution. |
 | `/var/secrets/mcp/<secretName>` or `/var/secrets/mcp/<secretName>/` | MCP header Secret value mounted by the operator for `Secret`-sourced headers; the runtime supports a direct single-value file or a directory containing the single value. |

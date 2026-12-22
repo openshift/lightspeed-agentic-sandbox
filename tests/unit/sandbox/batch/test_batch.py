@@ -132,6 +132,40 @@ class TestBatchMain:
         assert publish.call_args.args[1] == result.output
         exit_mock.assert_not_called()
 
+    @pytest.mark.parametrize(("value", "expected"), [(None, None), ("200000", 200000)])
+    def test_context_window_reaches_executor(self, value: str | None, expected: int | None) -> None:
+        """The optional context window is passed to the executor, and unset stays None."""
+        from lightspeed_agentic.batch import main
+
+        env = {
+            "LIGHTSPEED_PROVIDER": "anthropic",
+            "LIGHTSPEED_MODEL": "configured-model",
+            "ANTHROPIC_API_KEY": "test-key",
+            "LIGHTSPEED_AGENT_TIMEOUT_SECONDS": "300",
+            "LIGHTSPEED_AGENT_MAX_TURNS": "200",
+        }
+        if value is not None:
+            env["LIGHTSPEED_CONTEXT_WINDOW"] = value
+        executor = Mock(captures_native_tool_spans=False)
+        result = AgentResult(output={"success": True, "summary": "done"})
+        with (
+            patch.dict(os.environ, env, clear=True),
+            patch("lightspeed_agentic.batch.read_batch_inputs", return_value=_INPUTS),
+            patch("lightspeed_agentic.batch.configure_tls"),
+            patch("lightspeed_agentic.batch.run_readiness_checks", return_value=(True, {})),
+            patch("lightspeed_agentic.batch.AgentExecutor", return_value=executor) as create,
+            patch.object(
+                executor, "batch_query", new_callable=AsyncMock, return_value=_terminal(result)
+            ),
+            patch("lightspeed_agentic.batch.publish_agent_result"),
+            patch("lightspeed_agentic.batch.write_termination_log"),
+            patch("lightspeed_agentic.batch.sys.exit") as exit_mock,
+        ):
+            main()
+
+        assert create.call_args.kwargs["context_window"] == expected
+        exit_mock.assert_not_called()
+
     @pytest.mark.parametrize(("value", "expected"), [(None, None), ("16384", 16384)])
     def test_max_output_tokens_reaches_executor(
         self, value: str | None, expected: int | None
@@ -650,6 +684,16 @@ class TestBatchMain:
                 "LIGHTSPEED_AGENT_MAX_TURNS",
                 "501",
                 "LIGHTSPEED_AGENT_MAX_TURNS must be between 1 and 500, got 501",
+            ),
+            (
+                "LIGHTSPEED_CONTEXT_WINDOW",
+                "0",
+                "LIGHTSPEED_CONTEXT_WINDOW must be positive, got 0",
+            ),
+            (
+                "LIGHTSPEED_CONTEXT_WINDOW",
+                "abc",
+                "LIGHTSPEED_CONTEXT_WINDOW must be a positive integer, got 'abc'",
             ),
             (
                 "LIGHTSPEED_MAX_OUTPUT_TOKENS",

@@ -365,27 +365,39 @@ def parse_reasoning_config() -> dict[str, Any] | None:
     return parsed
 
 
+def _parse_optional_positive_int(name: str) -> int | None:
+    """Parse an optional positive-integer env var; None when absent or empty."""
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return None
+
+    try:
+        value = int(raw)
+    except ValueError as e:
+        raise ValueError(f"{name} must be a positive integer, got {raw!r}") from e
+
+    if value <= 0:
+        raise ValueError(f"{name} must be positive, got {value}")
+
+    return value
+
+
+def parse_context_window() -> int | None:
+    """Parse the optional LIGHTSPEED_CONTEXT_WINDOW env var at startup.
+
+    Returns None when absent or empty so the model profile or SDK fallback
+    applies. Raises ValueError on a value that is not a positive integer.
+    """
+    return _parse_optional_positive_int("LIGHTSPEED_CONTEXT_WINDOW")
+
+
 def parse_max_output_tokens() -> int | None:
     """Parse the optional LIGHTSPEED_MAX_OUTPUT_TOKENS env var at startup.
 
     Returns None when absent or empty so the SDK default applies. Raises
     ValueError on a value that is not a positive integer.
     """
-    raw = os.environ.get("LIGHTSPEED_MAX_OUTPUT_TOKENS", "").strip()
-    if not raw:
-        return None
-
-    try:
-        max_output_tokens = int(raw)
-    except ValueError as e:
-        raise ValueError(
-            f"LIGHTSPEED_MAX_OUTPUT_TOKENS must be a positive integer, got {raw!r}"
-        ) from e
-
-    if max_output_tokens <= 0:
-        raise ValueError(f"LIGHTSPEED_MAX_OUTPUT_TOKENS must be positive, got {max_output_tokens}")
-
-    return max_output_tokens
+    return _parse_optional_positive_int("LIGHTSPEED_MAX_OUTPUT_TOKENS")
 
 
 def parse_agent_timeout() -> int:
