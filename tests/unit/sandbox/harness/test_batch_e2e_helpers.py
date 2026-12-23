@@ -737,6 +737,34 @@ def test_native_log_readers_preserve_text(log_http: Any, reader: str, log_text: 
     assert log_http.queries == [expected_query]
 
 
+def test_pod_log_reads_keep_sdk_query_parameters(log_http: Any) -> None:
+    """Regression: serialize pod-log options into the outgoing HTTP request.
+
+    kubernetes-client 37.x silently drops the timestamps and tailLines
+    arguments from read_namespaced_pod_log: the outgoing request carries no
+    query parameters at all, which disables log bounding (the earlier 37.0.3
+    resolution was caught exactly this way). pyproject therefore caps
+    kubernetes <37.0.0; this test guards that cap. Only the HTTP transport
+    (the urllib3 pool manager) is mocked, so the real SDK serialization path
+    runs and a dependency bump that reintroduces the drop fails here.
+
+    The pod-log readers (tests/e2e/k8s_helpers.py) are e2e-harness code used
+    by the Konflux sandbox-integration scenarios, not sandbox runtime code;
+    this pins their SDK contract. No live cluster is required.
+    """
+    core = log_http.core
+
+    # Job-pod reader shape: bounded tail, no timestamps.
+    read_pod_logs(core, namespace="ns", name="pod-a", tail_lines=200, timestamps=False)
+    # Collector reader shape: unbounded tail with timestamps enabled.
+    read_pod_logs(core, namespace="ns", name="pod-a", tail_lines=None, timestamps=True)
+
+    assert log_http.queries == [
+        {"tailLines": 200, "timestamps": False},
+        {"timestamps": True},
+    ]
+
+
 @pytest.mark.parametrize("reader", ["batch", "pods", "collector"])
 def test_native_log_readers_close_response_on_read_failure(log_http: Any, reader: str) -> None:
     log_http.read_error = True

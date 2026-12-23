@@ -60,7 +60,7 @@ package names with a warning.
 
 ## Bumping Dependencies
 
-The release image uses RHOAI 3.5 and is built hermetically in Konflux.
+The release image uses RHOAI 3.6 and is built hermetically in Konflux.
 Local development uses `uv.lock`; Konflux resolves independently from
 `pyproject.toml` against the RHOAI and PyPI indexes, so versions can differ.
 

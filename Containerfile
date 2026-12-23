@@ -38,7 +38,8 @@ COPY .konflux/requirements.hashes.*.txt .konflux/requirements.hermetic.txt ./
 ARG HERMETIC_BUILD=false
 ENV MATURIN_NO_INSTALL_RUST=1
 
-# The RHEL 9.6 EUS toolchain cannot build the Rust 2024 meteorjson sdist.
+# The RHEL 9.8 ELS base image ships no Rust toolchain capable of building
+# the Rust 2024 meteorjson sdist.
 COPY --from=rust-toolchain /usr/local/share/rust/ /usr/local/share/rust/
 ENV PATH="/usr/local/share/rust/bin:${PATH}"
 

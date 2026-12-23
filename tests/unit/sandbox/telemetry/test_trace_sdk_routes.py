@@ -438,11 +438,19 @@ async def test_native_sdk_metadata_and_shaping_are_reconstructable_from_otlp(
             for key in ("model", "model_name")
         )
         if route_name == "openai" or "responses" in route_name:
-            # Responses status=completed is not a provider finish reason.
-            assert "gen_ai.response.finish_reasons" not in attrs
+            # langchain-openai 1.8+ surfaces the Responses API lifecycle
+            # status as finish_reason. The adapter mirrors that SDK-exposed
+            # value; it is a lifecycle status, not a provider termination
+            # reason, and the sandbox never synthesizes one.
+            assert attrs["gen_ai.response.finish_reasons"] == ["completed"]
+            # Provenance: the mirrored value must exist in actual SDK-exposed
+            # metadata — asserting only on absence-tolerant checks would pass
+            # even if no source carried the field.
+            assert any(source.get("finish_reason") == "completed" for source in source_metadata)
             assert any(source.get("status") == "completed" for source in source_metadata)
+            # And no source may carry a different finish reason.
             assert all(
-                source.get(key) is None
+                source.get(key) in (None, "completed")
                 for source in source_metadata
                 for key in ("stop_reason", "finish_reason")
             )
