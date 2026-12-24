@@ -24,6 +24,8 @@ botocore==1.45.5 \
     --hash=sha256:914f7ee00f77ea5e8929f475f99abf4ff1b1f19a03c56c96ea4839cf6002e7a9
 bracex==3.4 \
     --hash=sha256:33ca20e88bd19d0af002bce8c3252d9137db8770bfd0a00a3435960895c83be2
+cachetools==8.0.5 \
+    --hash=sha256:cf2ebfcf1489368800a843cad78a88df704138b5fe0fa5a4f397c6d8e33493dd
 certifi==2026.11.20 \
     --hash=sha256:d5fce327220d9254c16d7d87f51c62f5a4e4a89bc99a199b087837179ca907f8
 cffi==2.1.1 \
@@ -78,19 +80,29 @@ httpcore==1.0.9 \
     --hash=sha256:b59e28c75717c4fcae87682302106837ff0b75ed1c598445cf21e50068bea322
 httpcore2==2.18.1 \
     --hash=sha256:654399401eabc78e662501705434b4039850ffe07d69d589308b4d59ccd4f2fc
-httpx==0.29.0 \
-    --hash=sha256:fd6b01b0e100daa0fcf6917576b427ba0684d1d08702e96ab709a9d4412dcba4
+httpx==0.28.1 \
+    --hash=sha256:be1d92ea099c115bb7171e2efc5f89a2269886f986c9185144861c675e116220
 httpx-sse==0.4.3 \
     --hash=sha256:9f990cc13082ab50e3570028593abf85ff0d27f4e2be24d964a732ed0d49cd9e
 httpx2==2.18.1 \
     --hash=sha256:d6782542af9e024c434b09d4f526be65520af2b4c8c445017810467bd39fcc62
+ibm-cos-sdk==2.14.3 \
+    --hash=sha256:2227a3c1a443b55e4c9ee7044a73e082f0081a2ec1b2212461cf46e4d7a9faa0
+ibm-cos-sdk-core==2.14.3 \
+    --hash=sha256:25e812b4a00b98c37abaec1c6a40ff910ce38b3d7e4fce0810a42590a938b569
+ibm-cos-sdk-s3transfer==2.14.3 \
+    --hash=sha256:f10d9151550dc5bdf9c8024daec5dcfd56aa75e98000dd13cc65019c0959af93
+ibm-watsonx-ai==1.9.2 \
+    --hash=sha256:cb006fc61210e4fc9b12fe74f00f7c8558c1d840def90ab0dfb553893c52095c
 idna==3.22 \
     --hash=sha256:13144c6970edda6e37817f6a082e09d356d061d4f1c8170ffce794b29e2ed402
 jiter==0.21.0 \
     --hash=sha256:95307e8b984e1e620b221ea738cef950ddb4934468369203fd24cccffcad8aad \
     --hash=sha256:bdb2ba30b2d86fc1d435d0f3f41c095a8b3335a2d1b962262003147b8fd759e2
-jmespath==1.1.0 \
-    --hash=sha256:6586d1eae0ee70b9146554755f80858520de0044db25fe6d5bb7daa487ed6fcb
+jmespath==1.0.1 \
+    --hash=sha256:2b978c264d71c42ef263a0874f98c0cdda498f9af1df76a2f9ec697482fe1145
+json-repair==0.64.10 \
+    --hash=sha256:fa1e00720525bd56e5c6edffcc6e078ce0cda01c6a01b2057596c71f914b5251
 jsonpatch==1.49 \
     --hash=sha256:59e7c6544c058afcfa14372eeca392ec0cb39420fad72f1db4d733d826a95f2e
 jsonpointer==3.12 \
@@ -101,8 +113,14 @@ jsonschema-specifications==2025.9.1 \
     --hash=sha256:b7e8d9e31ac4eb1d0534fc8f53ea4688bee48820dfc9d07b7ad71ef0c274cfae
 kubernetes==36.0.3 \
     --hash=sha256:5f918d191dc94f58d645b98e28442ea68089fb7c342c15992acb41fad080ef31
+langchain==1.7.1 \
+    --hash=sha256:551204ca28066db397817dacb173cdff08220154919cea339d69562b399d11e8
+langchain-core==1.9.6 \
+    --hash=sha256:a06bf988819045b0864383cc051dcaa991a12dc5fd00c85f5e9d404ff85b6205
 langchain-google-genai==4.4.3 \
     --hash=sha256:01633886a6a72317aaa8715fc087231e787b3d86e3588308a1ec9f398ac262a6
+langchain-ibm==1.1.2 \
+    --hash=sha256:3eed30ea8dad090603e29319f7247440c6279b5f0386211fcb648f5abe6cc0f0
 langchain-openai==1.8.11 \
     --hash=sha256:7a5abbbbc1161245d01014e16bddf9f8c93ce13c5318b22b5342aa76973f3f63
 langchain-protocol==0.0.22 \
@@ -115,6 +133,8 @@ langgraph-prebuilt==1.2.0 \
     --hash=sha256:0336f5e38e581de9a107cd0d82e28d3fcf9978c7d8946fd0def1f85c8ab737c9
 langgraph-sdk==0.4.17 \
     --hash=sha256:b455198bb875f932f53f24f239726042bea6f4bf2dc22e75ddf520ab521c9997
+lomond==0.3.3 \
+    --hash=sha256:4d768cbd722b2c26c98a0c121eba501abad24933f63c58c797cb9b222987d5a0
 mcp==1.30.0 \
     --hash=sha256:582eab0afee354743a332aba29f36faea2a3d25e559aab5275dd3d50972f3b6d
 meteorjson==3.13.0 \
@@ -164,6 +184,9 @@ ormsgpack==1.13.1 \
     --hash=sha256:b3abe148cf4bae8ad34ec4eeb87b6f5d0c8f53c33c4595a6f58aaf5e91118daa
 packaging==26.4 \
     --hash=sha256:a535b3411906ee269d941b6e43a3e167d3dd6746929802fb287f9d1f5acccb09
+pandas==2.3.3 \
+    --hash=sha256:a0ce4096205a86a3ed2452f45efa1698cdfc60b06e53164ef8535e7737082c77 \
+    --hash=sha256:ab993aa9a7378c0398472d617fdf3cddf98f08ac8cb8375b58d645ea064a62a4
 prometheus-client==0.27.0 \
     --hash=sha256:57c57e3bcbcb0dd108643681e807f2da490f3afa87af17571eeec5f07e2d9eb6
 propcache==0.5.4 \
@@ -189,12 +212,14 @@ pydantic-settings==2.16.4 \
     --hash=sha256:8e52b72e8b2c06ecf22332731cdef5288a1670306fe2cd69889940895530ec8a
 pyjwt==2.15.1 \
     --hash=sha256:93c255639f9db189d03b4ebdbddd34e912a77961801bae3ae5424028f4154894
-python-dateutil==4.0.0 \
-    --hash=sha256:7b6c1752615eba82c2a8db74b935dd27bc0209b32f1a6393c24d16687ee4f42d
+python-dateutil==2.9.0.post0 \
+    --hash=sha256:21ac874bb106a90ff80ef341dd135141d989618b441d0e51a82f32fb075b6b4c
 python-dotenv==1.2.4 \
     --hash=sha256:9aced3d11822fc2dbb9db1bffc1decd0564c838f3dff136992e1aa883baf9561
 python-multipart==0.0.37 \
     --hash=sha256:27622c5407bbb031ff0f900daf502090957cc3463697ca799b5586febffd5139
+pytz==2026.6 \
+    --hash=sha256:5d6fab26f7515d0d658098bcbfbb4184d8a99754637f8c5c9b9a69c2b4cac379
 pyyaml==6.0.5 \
     --hash=sha256:17db691195de548aefca3715253a1f74c6e9482caead28d2d2a3472d4c96ef18 \
     --hash=sha256:c5359e2f73b416ad23dd6c7a96e9c37bccc0f5e0d4a423c7f3cc99bdda088648
@@ -222,6 +247,8 @@ sse-starlette==4.0.1 \
     --hash=sha256:6f44a7c4e51ce202c38efca2e8297da36443b794fe30a1073c690c2857921602
 starlette==1.11.2 \
     --hash=sha256:fa8210b0dd0660119f8e7a064c42aba15ae4acbee383b14567fbbbfe8f35eefd
+tabulate==0.10.0 \
+    --hash=sha256:22ebd5d78937d9212287603eb3ba77a5f76e915a11d62b7131cc86be6d1c2788
 tenacity==9.1.4 \
     --hash=sha256:53fc771bae4546fe9e46f23c12b60aa38556d335ff01cb2357582be3e45c0d33
 tiktoken==0.14.0 \
