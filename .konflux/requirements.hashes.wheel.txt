@@ -18,6 +18,8 @@ boto3==1.43.122 \
     --hash=sha256:6b7c23b6239f25cb36763567eccbe5d764ce9492da8abc3fea70b2a86401349a
 botocore==1.43.122 \
     --hash=sha256:c93126155826c2942b1ba2a482423cc70e79a987ad9607a1bf2d9a5348e83759
+cachetools==7.1.4 \
+    --hash=sha256:2c532448490746cb5330504ca9b4e301367de61e7352e630c8d0ccffba800f3a
 cffi==2.1.0 \
     --hash=sha256:4cb547fde61ec9e28fc046ea5b67c831179be045edd0cdec97e01897ba441d0d \
     --hash=sha256:b703edbff5360a21fef99111c05dca5d40fba6fbc8c2b6367a9f2caee76cb952
@@ -70,13 +72,23 @@ httpx-sse==0.4.3 \
     --hash=sha256:e163972748a0d3dcc718803a47bfad40fa1fa5a554d192f60ba685163ab2162a
 httpx2==2.16.0 \
     --hash=sha256:e049ee60607670f3ef90100460c07e041ed94ec015b76cc551e775a8f5e54e2f
+ibm-cos-sdk==2.14.3 \
+    --hash=sha256:317309c1bd2c1f7f68fdad5fb28d1436f37c2befc139b626cf9f862f14a09767
+ibm-cos-sdk-core==2.14.3 \
+    --hash=sha256:cb4ffda06b41e18b8b09fb01c599fb60d3a68fb1646b3ef61a2b531a45a09180
+ibm-cos-sdk-s3transfer==2.14.3 \
+    --hash=sha256:f088cf1853b8dd55dc25063ee1e1fe90b19bac107da7e8fe53d8451f26e69dea
+ibm-watsonx-ai==1.6.0 \
+    --hash=sha256:a98769b87488ab2a5bff9a4ee1486e1a3ff37370123523cde6238f1a408f3ec2
 idna==3.18 \
     --hash=sha256:8a16d5d6db808e4640e6bad7349f52e09b10eba58914fb7d366902ec4fc226a8
 jiter==0.18.0 \
     --hash=sha256:1196c15a7a24cdc1a74d4971a2f1665a5314bc27e61e2e5decca31e1b601e291 \
     --hash=sha256:4ff3d089672ce363659e7a5b81e12166a3aaf8d023a3877d2d79e355a0919ccf
-jmespath==1.1.0 \
-    --hash=sha256:c4b79578b9c4fb420b287be212eb0932c4d92219ecd32f19d32de47a27348a81
+jmespath==1.0.1 \
+    --hash=sha256:61d251e15b7d408031d4e8be38a90d9b362bfefc8df761e45f0f0e1bcec6845c
+json-repair==0.60.1 \
+    --hash=sha256:0761523e49beba879f5783f6cd591fb221842fee67e4a99a56f6167e3e0ab6fd
 jsonpatch==1.38 \
     --hash=sha256:11a22b61a5f47828d67b8d3cb7b64d00e9dafac33b4246c333d9cd61c7f76276
 jsonpointer==3.6 \
@@ -89,6 +101,8 @@ kubernetes==36.0.3 \
     --hash=sha256:8fa78b23a212533a45eda88b56515f4a5d953df468ac759f1a34574d7e53cc3d
 langchain-openai==1.7.3 \
     --hash=sha256:c54a5ec15a1815025ea8526ef8253d8e27e02301af17ebd0cacfba3cda45ddcd
+lomond==0.3.3 \
+    --hash=sha256:23a57f452ab67da1f601b944bf30b47c2f5b7f981db0ca0bf2bb25f6a232b134
 mcp==1.30.0 \
     --hash=sha256:bc403438473088703f860cb9eea7ef8909c105b562139452d9dac1fd16eced3c
 msal-extensions==1.3.1 \
@@ -109,6 +123,9 @@ ormsgpack==1.13.0 \
     --hash=sha256:d69b03b844202c7219d09f3938d1161d1f1d1e04c1da13e8e7b44869cfd93b77
 packaging==26.3 \
     --hash=sha256:53a243be4a12b59806b4640b28d6edf74389e75f4dac6c05e161ef81d943ce8f
+pandas==2.3.3 \
+    --hash=sha256:0f8eb3443bc174c59021515e04bc5980607bedff085892591b8acd38593d62c6 \
+    --hash=sha256:246256fbe7bc48bc6087274eca3ef50462db380e41fd2629c08864ecc6f71814
 prometheus-client==0.26.0 \
     --hash=sha256:347c1aa82def23527399fe7d4c54f0f9ead3026169d3377173ddebcb5f597756
 propcache==0.5.4 \
@@ -131,6 +148,8 @@ python-dotenv==1.2.2 \
     --hash=sha256:b380203de11ab7a5b422fa6f9f377fe1ae1e1daa8559474a0518b6ca10f7aec5
 python-multipart==0.0.32 \
     --hash=sha256:61e4a190f7cd947a7aebc96a97976e628210851d66f7a25a6ddc3dab2305e6b4
+pytz==2026.2 \
+    --hash=sha256:23d753f564045149edade757f9302e7a88d7d99012e9b7b1c52ef603ee68beae
 pyyaml==6.0.3 \
     --hash=sha256:726ba29089425e37e0a54208804a621cbeed0cba6c1156d817226bc6cdc26d4a \
     --hash=sha256:d76fd28238122285a5a5790b3fba7ccfce6006e19eb2c8fbd6700d723c3f674b
@@ -158,6 +177,8 @@ sse-starlette==3.4.5 \
     --hash=sha256:c1f701f19f43c181be2d62c6164e90b7e8e4d5d67956fface4c794ac7a784962
 starlette==1.3.1 \
     --hash=sha256:19acd5bfb037734bb027cb753f36379bca5f72da9b79fa7fb3ef4639b1999f6b
+tabulate==0.10.0 \
+    --hash=sha256:ab130f2db33194496db41f780bb6723620399a36b30dde286264d80b5505a60f
 tenacity==9.1.4 \
     --hash=sha256:eb86e53b6b467dfbbedc4b64399eb73def7f0ca9b7feaf28bb1785169c644971
 tiktoken==0.14.0 \
@@ -167,6 +188,8 @@ truststore==0.10.5 \
     --hash=sha256:1f0786bd88900763b2f844c1f1ef32e083e992a987b08d6979ee276431d0df34
 typing-extensions==4.16.0 \
     --hash=sha256:78810d1eaf917205639551515696b3d972fa471eda49bc837bc44acfb648345e
+tzdata==2026.6 \
+    --hash=sha256:0ab977062c45c874bfcb06462205ad1d747117356fb0eda44f5f7fd589c3a5b7
 urllib3==2.8.0 \
     --hash=sha256:cf189e13e706ae0f5465262fe46be26aeddd638328f239825c67496621c68627
 uuid-utils==0.19.0 \

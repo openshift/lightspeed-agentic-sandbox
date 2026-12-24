@@ -418,7 +418,7 @@ async def test_native_source_evidence_is_independent_of_inspection_admission(
     )
     with (
         patch(
-            "lightspeed_agent_core.inspection.client.LangChainClassifierClient",
+            "lightspeed_agent_core.providers.deepagents.LangChainClassifierClient",
             return_value=ScriptedClassifier(),
         ),
         patch(
