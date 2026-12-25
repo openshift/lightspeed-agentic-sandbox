@@ -152,7 +152,7 @@ RUN if [ "${HERMETIC_BUILD}" = "true" ]; then \
 # ---------------------------------------------------------------------------
 # origincli stage: provides oc (kubectl is a symlink to oc in this image)
 # ---------------------------------------------------------------------------
-FROM registry.redhat.io/openshift4/ose-cli-rhel9:v4.21 AS origincli
+FROM registry.redhat.io/openshift5/ose-cli-rhel9:v5.0 AS origincli
 
 # ---------------------------------------------------------------------------
 # podman stage: provides catatonit init binary
