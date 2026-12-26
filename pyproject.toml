@@ -19,7 +19,9 @@ dependencies = [
     "opentelemetry-exporter-otlp-proto-grpc>=1.33.0",
     "opentelemetry-exporter-otlp-proto-http>=1.33.0",
     "protobuf>=5.0.0",
-    "kubernetes>=32.0.0",
+    # kubernetes 37.x drops query parameters (timestamps/tailLines) from
+    # log read requests; cap until kubernetes-client/python#2460 is resolved.
+    "kubernetes>=32.0.0,<37.0.0",
     "urllib3>=1.24.2,<3",
 ]
 

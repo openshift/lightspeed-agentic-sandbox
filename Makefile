@@ -90,7 +90,7 @@ bump: install-uv ## Refresh dependencies, or target PKG=<name> VERSION=<minimum>
 		-u UV_EXTRA_INDEX_URL -u PIP_INDEX_URL -u PIP_EXTRA_INDEX_URL \
 		UV_NO_CONFIG=1 PIP_CONFIG_FILE=/dev/null \
 		uv run --no-project --python 3.12 --with packaging --with tomlkit \
-		--with pybuild-deps==0.6.1 --with pip-tools --with pip \
+		--with pybuild-deps==0.6.2 --with pip-tools --with pip \
 		python scripts/konflux_resolve.py --profile cpu \
 		$(if $(PKG),--package "$(PKG)" --version "$(VERSION)")
 	env -u UV_CONFIG_FILE -u UV_INDEX_URL -u UV_DEFAULT_INDEX -u UV_INDEX \
